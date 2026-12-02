@@ -237,6 +237,13 @@ function OngletPreferences() {
 
   const [permission, setPermission] = useState<EtatPermissionPush>(() => lireEtatPermissionPush());
   const [activationEnCours, setActivationEnCours] = useState(false);
+  // L'autorisation du navigateur NE DIT PAS que l'appareil est enregistré : il faut encore
+  // obtenir un jeton FCM et l'envoyer au serveur. Corrigé le 02/12/2026 — l'écran affichait
+  // « Activées sur cet appareil » sur la seule foi de `Notification.permission`, alors que le
+  // rafraîchissement silencieux du jeton pouvait échouer sans rien dire, et sans bouton pour
+  // réessayer. Un écran qui annonce un état qu'il n'a pas vérifié est pire qu'un écran muet.
+  const [enregistrement, setEnregistrement] = useState<"inconnu" | "ok" | "echec">("inconnu");
+  const [erreurPush, setErreurPush] = useState<string | null>(null);
   const iosSansPwa = estIosSansPwa();
   const silencieuses = new Set(prefs?.silencieuses ?? []);
 
@@ -244,10 +251,20 @@ function OngletPreferences() {
   useEffect(() => {
     if (permission !== "granted") return;
     void (async () => {
-      const res = await obtenirJetonPush(false);
-      if (res.ok && res.jeton) {
-        const info = decrireAppareil();
-        await enregistrerAppareil({ jeton: res.jeton, ...info });
+      try {
+        const res = await obtenirJetonPush(false);
+        if (res.ok && res.jeton) {
+          const info = decrireAppareil();
+          await enregistrerAppareil({ jeton: res.jeton, ...info });
+          setEnregistrement("ok");
+          setErreurPush(null);
+          return;
+        }
+        setEnregistrement("echec");
+        setErreurPush(res.erreur ?? "Jeton de notification introuvable pour cet appareil.");
+      } catch (err) {
+        setEnregistrement("echec");
+        setErreurPush(err instanceof Error ? err.message : "Échec de l'enregistrement de l'appareil.");
       }
     })();
   }, [permission, enregistrerAppareil]);
@@ -271,9 +288,14 @@ function OngletPreferences() {
       if (res.ok && res.jeton) {
         const info = decrireAppareil();
         await enregistrerAppareil({ jeton: res.jeton, ...info });
+        setEnregistrement("ok");
+        setErreurPush(null);
         toast.success("Notifications système activées sur cet appareil.");
-      } else if (res.erreur) {
-        toast.error(res.erreur);
+      } else {
+        setEnregistrement("echec");
+        const m = res.erreur ?? "Jeton de notification introuvable pour cet appareil.";
+        setErreurPush(m);
+        toast.error(m);
       }
     } finally {
       setActivationEnCours(false);
@@ -296,8 +318,14 @@ function OngletPreferences() {
             <Flag variant="neutre" size="sm">Notifications système non configurées</Flag>
           ) : permission === "non_supporte" ? (
             <Flag variant="neutre" size="sm">Non pris en charge par ce navigateur</Flag>
-          ) : permission === "granted" ? (
+          ) : permission === "granted" && enregistrement === "ok" ? (
             <Flag variant="renseigne" size="sm">Activées sur cet appareil</Flag>
+          ) : permission === "granted" && enregistrement === "inconnu" ? (
+            <Flag variant="neutre" size="sm">Vérification de cet appareil…</Flag>
+          ) : permission === "granted" ? (
+            <Button size="sm" variant="outline" disabled={activationEnCours} onClick={() => void activerPush()}>
+              Réessayer l&apos;enregistrement
+            </Button>
           ) : permission === "denied" ? (
             <Flag variant="om" size="sm">Bloquées dans le navigateur</Flag>
           ) : (
@@ -306,6 +334,13 @@ function OngletPreferences() {
             </Button>
           )}
         </div>
+
+        {permission === "granted" && enregistrement === "echec" && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+            <strong>Le navigateur autorise les notifications, mais cet appareil n&apos;est pas
+            enregistré</strong> — il ne recevra donc rien. {erreurPush}
+          </div>
+        )}
 
         {iosSansPwa && (
           <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
