@@ -13,6 +13,15 @@ import {
   CLE_PIECE,
 } from "../../convex/lib/tresorerie";
 import { fcfa, libellePeriode, messageErreur } from "../lib/format";
+import {
+  lireBrouillon,
+  ecrireBrouillon,
+  effacerBrouillon,
+  comparerServeur,
+  type BrouillonFinancier,
+  type DivergenceServeur,
+  type InstantaneServeur,
+} from "../lib/brouillonLocal";
 import { BoutonConfirmation } from "@/components/app/bouton-action";
 import { MatriceSaisie } from "./financier/MatriceSaisie";
 import { Button } from "@/components/ui/button";
@@ -38,6 +47,9 @@ import {
   ShieldCheck,
   RotateCcw,
   PenLine,
+  AlertTriangle,
+  FileClock,
+  Trash2,
 } from "lucide-react";
 
 type Mouv = Record<string, Record<string, number>>;
@@ -75,7 +87,20 @@ export function Financier() {
   const [uploadCle, setUploadCle] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  // Synchronise le brouillon avec le serveur tant que rien n'a été modifié localement
+  // --- Brouillon local (localStorage) --------------------------------------------------------
+  // Un brouillon trouvé pour cette société+date, proposé à l'utilisateur mais pas encore
+  // appliqué : tant qu'il est "en attente" ici, aucun champ de saisie n'a été touché par lui.
+  const [brouillonPropose, setBrouillonPropose] = useState<BrouillonFinancier | null>(null);
+  const [divergence, setDivergence] = useState<DivergenceServeur | null>(null);
+  // Instantané serveur pris au début de la session de frappe en cours (ou ré-ancré au moment où
+  // l'utilisateur choisit de reprendre un brouillon malgré une divergence). Sert à détecter, à
+  // la prochaine ouverture, si un tiers a enregistré la journée pendant l'absence.
+  const instantaneRef = useRef<InstantaneServeur | null>(null);
+  // Clé société+date déjà vérifiée en localStorage, pour ne lancer la vérification qu'une fois
+  // par journée affichée (et pas à chaque rafraîchissement réactif de `j`).
+  const cleVerifieeRef = useRef<string | null>(null);
+
+  // Synchronise le brouillon en mémoire avec le serveur tant que rien n'a été modifié localement
   useEffect(() => {
     if (!j || dirty) return;
     setDraft(j.mouvements);
@@ -87,7 +112,106 @@ export function Financier() {
   useEffect(() => {
     setDirty(false);
     setMsg(null);
+    setBrouillonPropose(null);
+    setDivergence(null);
   }, [date]);
+
+  // Recherche un brouillon persisté pour la société+date affichée. Ne l'applique jamais tout
+  // seul : il est seulement proposé (bannière), avec l'écart serveur déjà calculé, pour que
+  // Financier.tsx puisse présenter le choix sans jamais écraser en silence.
+  useEffect(() => {
+    if (!entiteIdTyped || !j || j.nonConfigure) return;
+    const cle = `${entiteIdTyped}|${date}`;
+    if (cleVerifieeRef.current === cle) return;
+    cleVerifieeRef.current = cle;
+    const local = lireBrouillon(entiteIdTyped, date);
+    if (!local) {
+      setBrouillonPropose(null);
+      setDivergence(null);
+      return;
+    }
+    const actuel: InstantaneServeur = {
+      existe: j.existe,
+      mouvements: j.mouvements,
+      notes: j.notes,
+      soldesOuverture: j.soldesOuverture,
+    };
+    setBrouillonPropose(local);
+    setDivergence(comparerServeur(local.instantaneServeur, actuel));
+  }, [entiteIdTyped, date, j]);
+
+  // Capture l'instantané serveur au tout début d'une nouvelle session de frappe (transition
+  // dirty=false → true qui n'est pas due à la reprise explicite d'un brouillon, laquelle
+  // ré-ancre `instantaneRef` elle-même). Remis à zéro quand on redevient "propre".
+  useEffect(() => {
+    if (!dirty) {
+      instantaneRef.current = null;
+      return;
+    }
+    if (!instantaneRef.current && j && !j.nonConfigure) {
+      instantaneRef.current = {
+        existe: j.existe,
+        mouvements: j.mouvements,
+        notes: j.notes,
+        soldesOuverture: j.soldesOuverture,
+      };
+    }
+  }, [dirty, j]);
+
+  // Persiste le brouillon à chaque modification, tant qu'il y a quelque chose de non enregistré.
+  // N'écrit jamais dans `journeesFinancieres` : uniquement dans localStorage, via brouillonLocal.ts.
+  useEffect(() => {
+    if (!dirty || !entiteIdTyped || !instantaneRef.current) return;
+    ecrireBrouillon({
+      version: 1,
+      entiteId: entiteIdTyped,
+      date,
+      enregistreLe: Date.now(),
+      mouvements: draft,
+      notes,
+      editJ0,
+      soldesOuvertureSaisis: j0,
+      instantaneServeur: instantaneRef.current,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, draft, notes, editJ0, j0, entiteIdTyped, date]);
+
+  const reprendreBrouillon = () => {
+    if (!brouillonPropose || !j || j.nonConfigure) return;
+    setDraft(brouillonPropose.mouvements);
+    setNotes(brouillonPropose.notes);
+    setEditJ0(brouillonPropose.editJ0);
+    setJ0(brouillonPropose.soldesOuvertureSaisis);
+    // L'utilisateur vient de voir l'écart (s'il y en avait un) et choisit explicitement de
+    // garder son brouillon : on ré-ancre l'instantané de référence sur l'état serveur présent,
+    // pour ne plus re-signaler cette même divergence à la prochaine ouverture.
+    instantaneRef.current = {
+      existe: j.existe,
+      mouvements: j.mouvements,
+      notes: j.notes,
+      soldesOuverture: j.soldesOuverture,
+    };
+    setDirty(true);
+    setBrouillonPropose(null);
+    setDivergence(null);
+  };
+
+  const repartirDesChiffresServeur = () => {
+    if (entiteIdTyped) effacerBrouillon(entiteIdTyped, date);
+    setBrouillonPropose(null);
+    setDivergence(null);
+    // dirty reste false : l'effet de synchronisation reprend la main depuis `j`.
+  };
+
+  const abandonnerBrouillonActif = () => {
+    if (entiteIdTyped) effacerBrouillon(entiteIdTyped, date);
+    instantaneRef.current = null;
+    setBrouillonPropose(null);
+    setDivergence(null);
+    setDirty(false);
+    // dirty=false relance l'effet de synchronisation serveur ci-dessus, qui restaure
+    // draft/notes/j0 depuis `j` — exactement le comportement d'avant cette fonctionnalité.
+  };
 
   const peutEditer = !!j && !j.cloture && j.verrou.mien;
   const ouverture = editJ0 ? j0 : j?.soldesOuverture ?? {};
@@ -114,6 +238,12 @@ export function Financier() {
       });
       setDirty(false);
       setEditJ0(false);
+      // Enregistrement réussi : le brouillon local n'a plus de raison d'être. Le laisser
+      // ferait réapparaître de vieux chiffres à la prochaine ouverture de cette journée.
+      if (entiteIdTyped) effacerBrouillon(entiteIdTyped, date);
+      instantaneRef.current = null;
+      setBrouillonPropose(null);
+      setDivergence(null);
       setMsg(
         `Journée enregistrée — recette ${fcfa(r.recetteTotale)} · Caisse F3 Poitiers ${fcfa(
           r.soldes.poitiers_f3 ?? 0
@@ -305,6 +435,14 @@ export function Financier() {
 
           {/* Zone d'actions avec labels explicites & statut du verrou */}
           <div className="flex flex-wrap items-center gap-2">
+            {/* Brouillon local : discret, mais présent tant qu'il reste une saisie non
+                enregistrée — y compris si la connexion ou l'onglet se ferment. */}
+            {dirty && (
+              <Flag variant="neutre" size="sm" icon={<FileClock className="h-3 w-3 text-ocean-profond" />}>
+                Brouillon sauvegardé dans ce navigateur
+              </Flag>
+            )}
+
             {/* Statut du verrou */}
             {j?.cloture ? (
               <Flag variant="verrou" size="sm" icon={<Lock className="h-3 w-3 text-slate-500" />}>
@@ -383,9 +521,103 @@ export function Financier() {
                 {dirty ? "Enregistrer les modifications •" : "Enregistré"}
               </Button>
             )}
+
+            {/* Abandonner le brouillon local : disponible tant qu'il y a une saisie non
+                enregistrée, y compris si la main a été reprise entre-temps par quelqu'un
+                d'autre (champs alors désactivés, mais le brouillon reste purgeable). */}
+            {dirty && (
+              <BoutonConfirmation
+                libelle={
+                  <>
+                    <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                    Abandonner le brouillon
+                  </>
+                }
+                titre="Abandonner le brouillon de cette journée ?"
+                consequence="Les montants saisis mais non enregistrés pour cette journée seront effacés de ce navigateur et remplacés par les derniers chiffres du serveur."
+                confirmer="Abandonner le brouillon"
+                onConfirmer={async () => abandonnerBrouillonActif()}
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs text-slate-500 hover:text-carmin"
+              />
+            )}
           </div>
         </div>
       </div>
+
+      {/* Brouillon local proposé pour cette journée : jamais appliqué en silence — l'écart avec
+          le serveur (s'il existe) est présenté avant toute reprise. */}
+      {brouillonPropose && divergence && (
+        <div
+          className={cn(
+            "rounded-2xl border px-4 py-3 shadow-xs space-y-2.5",
+            divergence.divergent
+              ? "border-amber-300 bg-amber-50/80"
+              : "border-blue-200 bg-blue-50/70"
+          )}
+        >
+          <div className="flex items-start gap-2.5">
+            {divergence.divergent ? (
+              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+            ) : (
+              <FileClock className="h-4 w-4 text-ocean-profond shrink-0 mt-0.5" />
+            )}
+            <div className="flex-1 text-xs">
+              {divergence.divergent ? (
+                <>
+                  <p className="font-bold text-amber-950">
+                    Un brouillon non enregistré existe pour cette journée, mais le serveur a
+                    changé depuis.
+                  </p>
+                  <p className="mt-1 text-amber-900">
+                    {divergence.journeeApparue
+                      ? "La journée n'existait pas encore quand ce brouillon a commencé : quelqu'un l'a enregistrée entre-temps. "
+                      : "Les chiffres enregistrés sur le serveur ne sont plus ceux du début de ce brouillon ("}
+                    {!divergence.journeeApparue && (
+                      <>
+                        {[
+                          divergence.mouvementsChanges && "mouvements",
+                          divergence.notesChangees && "notes",
+                          divergence.soldesOuvertureChanges && "soldes d'ouverture",
+                        ]
+                          .filter(Boolean)
+                          .join(", ")}
+                        ).{" "}
+                      </>
+                    )}
+                    Choisissez ce que vous voulez garder — rien ne sera écrasé en silence.
+                  </p>
+                </>
+              ) : (
+                <p className="text-blue-900">
+                  <strong className="font-bold">Brouillon non enregistré retrouvé</strong> pour
+                  cette journée, laissé le{" "}
+                  {new Date(brouillonPropose.enregistreLe).toLocaleString("fr-FR")}. Le serveur
+                  n'a pas changé depuis.
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <Button
+              size="sm"
+              onClick={reprendreBrouillon}
+              className="h-7 text-xs font-semibold bg-ocean-profond hover:bg-ocean-nuit text-white"
+            >
+              Reprendre mon brouillon
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={repartirDesChiffresServeur}
+              className="h-7 text-xs"
+            >
+              Repartir des chiffres serveur
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Message de notification / retour d'action */}
       {msg && (
@@ -488,54 +720,6 @@ export function Financier() {
             )}
           >
             {fcfa(soldes.poitiers_momo ?? 0)}
-          </div>
-        </div>
-
-        {/* F3 Les Lilas */}
-        <div className="rounded-xl border border-filet bg-surface p-3 shadow-2xs flex flex-col justify-between hover:border-slate-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-            <span className="truncate">F3 Les Lilas</span>
-            <Flag variant="especes" size="sm">Espèces</Flag>
-          </div>
-          <div
-            className={cn(
-              "text-base sm:text-lg font-bold font-mono tabular-nums mt-1.5",
-              (soldes.lilas_f3 ?? 0) < 0 ? "text-carmin" : "text-encre"
-            )}
-          >
-            {fcfa(soldes.lilas_f3 ?? 0)}
-          </div>
-        </div>
-
-        {/* OM Les Lilas */}
-        <div className="rounded-xl border border-filet bg-surface p-3 shadow-2xs flex flex-col justify-between hover:border-slate-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-            <span className="truncate">OM Les Lilas</span>
-            <Flag variant="om" size="sm">Orange Money</Flag>
-          </div>
-          <div
-            className={cn(
-              "text-base sm:text-lg font-bold font-mono tabular-nums mt-1.5",
-              (soldes.lilas_om ?? 0) < 0 ? "text-carmin" : "text-encre"
-            )}
-          >
-            {fcfa(soldes.lilas_om ?? 0)}
-          </div>
-        </div>
-
-        {/* MOMO Les Lilas */}
-        <div className="rounded-xl border border-filet bg-surface p-3 shadow-2xs flex flex-col justify-between hover:border-slate-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-            <span className="truncate">MOMO Les Lilas</span>
-            <Flag variant="momo" size="sm">MTN MOMO</Flag>
-          </div>
-          <div
-            className={cn(
-              "text-base sm:text-lg font-bold font-mono tabular-nums mt-1.5",
-              (soldes.lilas_momo ?? 0) < 0 ? "text-carmin" : "text-encre"
-            )}
-          >
-            {fcfa(soldes.lilas_momo ?? 0)}
           </div>
         </div>
 
@@ -1342,7 +1526,6 @@ export function Financier() {
                     <TableHead numerique>F3 Poitiers</TableHead>
                     <TableHead numerique>OM Poitiers</TableHead>
                     <TableHead numerique>MOMO Poitiers</TableHead>
-                    <TableHead numerique>F3 Lilas</TableHead>
                     <TableHead numerique>Carte Visa</TableHead>
                     <TableHead>État</TableHead>
                   </TableRow>
@@ -1378,9 +1561,6 @@ export function Financier() {
                         </TableCell>
                         <TableCell numerique className="font-mono">
                           {fcfa(h.soldes.poitiers_momo ?? 0)}
-                        </TableCell>
-                        <TableCell numerique className="font-mono">
-                          {fcfa(h.soldes.lilas_f3 ?? 0)}
                         </TableCell>
                         <TableCell numerique className="font-mono">
                           {fcfa(h.soldes.carte_visa ?? 0)}

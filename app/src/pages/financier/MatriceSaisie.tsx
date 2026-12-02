@@ -101,6 +101,11 @@ const COLONNES: { cle: string; libelle: string; retrait?: boolean; alias?: Recor
   { cle: "retrait", libelle: "Retrait", retrait: true },
   { cle: "retrait_om", libelle: "Retrait OM", retrait: true },
   { cle: "retrait_momo", libelle: "Retrait MOMO", retrait: true },
+  // Frais de retrait (02/12/2026), saisis à la main — uniquement présents sous POITIERS et LILAS,
+  // `ligneDe` hachure la case partout ailleurs.
+  { cle: "frais_om", libelle: "Frais OM", retrait: true },
+  { cle: "frais_momo", libelle: "Frais MOMO", retrait: true },
+  { cle: "frais_banque", libelle: "Frais bancaires", retrait: true },
   // Dernière colonne, et elle doit le rester : la ligne « Autres prestations » étale ses propres
   // champs sur toutes les colonnes qui précèdent, et ne garde alignée que celle-ci.
   { cle: "autres", libelle: "Autres" },

@@ -67,24 +67,21 @@ export const initialiser = mutation({
 const jourISO = (decalage: number) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + decalage); return d.toISOString().slice(0, 10); };
 
 const JOURNEES_DEMO = [
-  { decalage: -2, soldesOuverture: { poitiers_f3: 1_250_000, poitiers_om: 340_000, poitiers_momo: 210_000, lilas_f3: 480_000, edrtim: 2_000_000, lilas_om: 95_000, lilas_momo: 60_000, carte_visa: 300_000, edrtim_finance: 720_000 },
-    mouvements: { poitiers: { especes: 385_000, cheque: 120_000, visa: 45_000, retrait: 200_000, om: 60_000, retrait_om: 20_000, momo: 35_000, retrait_momo: 0 },
-      lilas: { especes: 142_000, cheque: 0, retrait: 50_000, om: 18_000, retrait_om: 0, momo: 9_000, retrait_momo: 0 },
+  { decalage: -2, soldesOuverture: { poitiers_f3: 1_250_000, poitiers_om: 340_000, poitiers_momo: 210_000, carte_visa: 300_000, edrtim_finance: 720_000, advens: 1_800_000 },
+    mouvements: { poitiers: { especes: 385_000, cheque: 120_000, retrait: 200_000, om: 60_000, retrait_om: 20_000, momo: 35_000, retrait_momo: 0, frais_om: 300, frais_momo: 250, frais_banque: 1_500 },
       carte_visa: { depot: 45_000, retrait: 0 }, edrtim_finance: { especes: 60_000, cheque: 0, retrait: 25_000 },
       medicaments: { especes: 88_000, cheque: 0, retrait: 30_000 }, biodiagnostic: { especes: 52_000, cheque: 0, retrait: 0 },
-      med_esthetic: { especes: 25_000, cheque: 0, retrait: 0 }, autres: { tdm: 120_000, partage: 0, quantiferon: 24_000, tepscan: 0 } },
+      med_esthetic: { especes: 25_000, cheque: 0, retrait: 0 }, autres: { tdm: 120_000, partage: 0, quantiferon: 24_000, tepscan: 0, therapie_vie: 45_000, therapie_sommeil: 0, invest_advens: 30_000 } },
     notes: "Journée de démonstration — soldes d'ouverture saisis (J0)." },
-  { decalage: -1, mouvements: { poitiers: { especes: 410_000, cheque: 0, visa: 62_000, retrait: 150_000, om: 75_000, retrait_om: 0, momo: 41_000, retrait_momo: 10_000 },
-      lilas: { especes: 156_000, cheque: 80_000, retrait: 0, om: 22_000, retrait_om: 5_000, momo: 11_000, retrait_momo: 0 },
+  { decalage: -1, mouvements: { poitiers: { especes: 410_000, cheque: 0, retrait: 150_000, om: 75_000, retrait_om: 0, momo: 41_000, retrait_momo: 10_000, frais_om: 0, frais_momo: 400, frais_banque: 0 },
       carte_visa: { depot: 62_000, retrait: 100_000 }, edrtim_finance: { especes: 48_000, cheque: 0, retrait: 0 },
       medicaments: { especes: 93_000, cheque: 0, retrait: 0 }, biodiagnostic: { especes: 47_000, cheque: 0, retrait: 20_000 },
-      med_esthetic: { especes: 30_000, cheque: 0, retrait: 0 }, autres: { tdm: 90_000, partage: 15_000, quantiferon: 0, tepscan: 250_000 } },
+      med_esthetic: { especes: 30_000, cheque: 0, retrait: 0 }, autres: { tdm: 90_000, partage: 15_000, quantiferon: 0, tepscan: 250_000, therapie_vie: 0, therapie_sommeil: 60_000, invest_advens: 0 } },
     notes: "Journée de démonstration (report automatique J-1)." },
-  { decalage: 0, mouvements: { poitiers: { especes: 298_000, cheque: 200_000, visa: 30_000, retrait: 0, om: 52_000, retrait_om: 0, momo: 28_000, retrait_momo: 0 },
-      lilas: { especes: 121_000, cheque: 0, retrait: 60_000, om: 14_000, retrait_om: 0, momo: 6_000, retrait_momo: 0 },
+  { decalage: 0, mouvements: { poitiers: { especes: 298_000, cheque: 200_000, retrait: 0, om: 52_000, retrait_om: 0, momo: 28_000, retrait_momo: 0, frais_om: 150, frais_momo: 0, frais_banque: 800 },
       carte_visa: { depot: 30_000, retrait: 0 }, edrtim_finance: { especes: 35_000, cheque: 40_000, retrait: 0 },
       medicaments: { especes: 76_000, cheque: 0, retrait: 0 }, biodiagnostic: { especes: 58_000, cheque: 0, retrait: 0 },
-      med_esthetic: { especes: 18_000, cheque: 0, retrait: 0 }, autres: { tdm: 60_000, partage: 0, quantiferon: 12_000, tepscan: 0 } },
+      med_esthetic: { especes: 18_000, cheque: 0, retrait: 0 }, autres: { tdm: 60_000, partage: 0, quantiferon: 12_000, tepscan: 0, therapie_vie: 25_000, therapie_sommeil: 15_000, invest_advens: 80_000 } },
     notes: "Journée du jour (démonstration)." },
 ];
 

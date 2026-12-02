@@ -15,7 +15,8 @@ const R = (cle: string, libelle: string): Ligne => ({ cle, libelle, sens: "retra
 const AUTRES = E("autres", "Autres");
 const STD = [E("especes", "Espèces"), E("cheque", "Dépôt chèque"), R("retrait", "Retrait"), AUTRES];
 
-// Clés stables (utilisées par l'API d'export : entity=poitiers|lilas|carte_visa|edrtim_finance|medicaments|biodiagnostic|biodiagnostic_advens|med_esthetic|autres).
+// Clés stables (utilisées par l'API d'export : entity=poitiers|carte_visa|edrtim_finance|medicaments|biodiagnostic|biodiagnostic_advens|med_esthetic|autres).
+// `lilas` en faisait partie jusqu'au 02/12/2026 ; un appel qui la demande encore ne rend rien.
 export const BLOCS: Bloc[] = [
   // Décision du propriétaire du 06/11/2026 : l'encaissement par carte ne transite plus par la
   // caisse. Il se saisit sous la colonne « Carte Visa » (ligne `carte_visa.depot`), et la ligne
@@ -23,16 +24,23 @@ export const BLOCS: Bloc[] = [
   // matrice de saisie présente une colonne « Carte Visa » qui, sous POITIERS, visait `poitiers.visa`
   // et sous Carte Visa visait `carte_visa.depot` — deux cellules voisines pour le même argent, dont
   // l'une gonflait le solde F3. Cinq journées d'octobre et celle du 15/10 ont dû être corrigées.
+  // Frais de retrait ajoutés le 02/12/2026 : le DAF constate qu'ils ne sont enregistrés nulle
+  // part, ce qui crée une dérive entre la plateforme et les relevés OM/MOMO/banque. Décision du
+  // propriétaire : ils sont SAISIS À LA MAIN (pas calculés depuis une grille tarifaire — les
+  // tarifs des opérateurs changent sans préavis). Uniquement sur POITIERS et LILAS : hors
+  // périmètre pour les autres blocs (carte_visa, medicaments, etc.).
   { cle: "poitiers", libelle: "Recettes POITIERS", lignes: [
     E("especes", "Espèces"), E("cheque", "Dépôt chèque"), R("retrait", "Retrait"),
     E("om", "OM du jour"), R("retrait_om", "Retrait OM"), E("momo", "MOMO du jour"), R("retrait_momo", "Retrait MOMO"),
+    R("frais_om", "Frais OM"), R("frais_momo", "Frais MOMO"), R("frais_banque", "Frais bancaires"),
     AUTRES,
   ] },
-  { cle: "lilas", libelle: "Pharmacie Les Lilas", lignes: [
-    E("especes", "Espèces"), E("cheque", "Dépôt chèque"), R("retrait", "Retrait"),
-    E("om", "OM"), R("retrait_om", "Retrait OM"), E("momo", "MOMO"), R("retrait_momo", "Retrait MOMO"),
-    AUTRES,
-  ] },
+  // Bloc « Pharmacie Les Lilas » RETIRÉ le 02/12/2026, sur décision du propriétaire. Il n'avait
+  // jamais reçu une seule écriture depuis la création du grand livre — vérifié sur les 48 journées
+  // de production : aucune ligne renseignée, ses trois soldes à zéro de bout en bout. C'est le
+  // constat du § 3.3 de `WHITE-LABEL.md` : « des colonnes dont personne n'a jamais eu l'usage ».
+  // Les anciennes journées peuvent conserver des clés `mouvements.lilas` / `soldes.lilas_*` : elles
+  // sont simplement ignorées, aucune reprise de données n'est nécessaire.
   { cle: "carte_visa", libelle: "Carte Visa", lignes: [E("depot", "Dépôt Carte Visa"), R("retrait", "Retrait Carte Visa"), AUTRES] },
   { cle: "edrtim_finance", libelle: "E DR TIM Finance", lignes: STD },
   { cle: "medicaments", libelle: "Médicaments", lignes: STD },
@@ -46,7 +54,16 @@ export const BLOCS: Bloc[] = [
   // Ligne au gabarit particulier : ses champs lui sont propres (prestations), plus la colonne
   // « Autres » commune, au bout. Elle n'a ni espèces ni retrait — d'où ses lignes distinctes.
   { cle: "autres", libelle: "Autres prestations", lignes: [
-    E("tdm", "TDM"), E("partage", "Invest"), E("quantiferon", "Quantiferon"), E("tepscan", "TEPSCAN"), AUTRES,
+    E("tdm", "TDM"), E("partage", "Invest"), E("quantiferon", "Quantiferon"), E("tepscan", "TEPSCAN"),
+    // Ajoutées le 02/12/2026. Point délicat, à confirmer par le propriétaire : le bloc porte DÉJÀ
+    // une ligne `partage` libellée « Invest », utilisée 39 jours pour 21 555 900 FCFA en
+    // production. On ne sait pas encore si « Invest Advens » (ci-dessous) désigne cette même
+    // ligne ou une ligne distincte. Faute de confirmation, on ajoute une ligne NOUVELLE et
+    // DISTINCTE — choix additif et réversible : si le propriétaire confirme qu'il s'agit de la
+    // même chose, il suffira de retirer `invest_advens` (ou de renommer `partage`) sans avoir
+    // dédoublé aucune recette entre-temps.
+    E("therapie_vie", "Thérapie de vie"), E("therapie_sommeil", "Thérapie de sommeil"), E("invest_advens", "Invest Advens"),
+    AUTRES,
   ] },
 ];
 
@@ -68,21 +85,36 @@ export const SOLDES: Solde[] = [
   // caisse. `cheque` retiré le 13/11/2026 : le dépôt chèque n'est pas de la liquidité de caisse, il
   // a désormais sa propre tuile. Et Biodiagnostic 1 y entre, parce que c'est ainsi que la DAF le
   // compte depuis toujours. Le F3 vaut donc espèces + autres + biodiagnostic 1 − retraits.
-  { cle: "poitiers_f3", libelle: "F3 POITIERS", bloc: "poitiers", plus: ["especes", "autres"], moins: ["retrait"],
+  // `frais_banque` imputé ici le 02/12/2026 : la même poche que le retrait qu'il accompagne.
+  // RESTE À CONFIRMER PAR LE DAF — ce pourrait être le solde CHÈQUES (`poitiers_cheque`), qui
+  // porte sa propre tuile depuis le 13/11, plutôt que le F3.
+  { cle: "poitiers_f3", libelle: "F3 POITIERS", bloc: "poitiers", plus: ["especes", "autres"], moins: ["retrait", "frais_banque"],
     apports: [{ bloc: "biodiagnostic", plus: ["especes", "cheque", "autres"], moins: ["retrait"] }], principal: true },
   { cle: "poitiers_cheque", libelle: "CHÈQUES POITIERS", bloc: "poitiers", plus: ["cheque"], moins: [], principal: true },
-  { cle: "poitiers_om", libelle: "OM POITIERS", bloc: "poitiers", plus: ["om"], moins: ["retrait_om"], principal: true },
-  { cle: "poitiers_momo", libelle: "MOMO POITIERS", bloc: "poitiers", plus: ["momo"], moins: ["retrait_momo"], principal: true },
-  { cle: "lilas_f3", libelle: "F3 LES LILAS", bloc: "lilas", plus: ["especes", "cheque", "autres"], moins: ["retrait"], principal: true },
-  { cle: "edrtim", libelle: "E DR TIM", bloc: null, plus: [], moins: [], principal: true },
-  { cle: "lilas_om", libelle: "OM LES LILAS", bloc: "lilas", plus: ["om"], moins: ["retrait_om"], principal: true },
-  { cle: "lilas_momo", libelle: "MOMO LES LILAS", bloc: "lilas", plus: ["momo"], moins: ["retrait_momo"], principal: true },
+  { cle: "poitiers_om", libelle: "OM POITIERS", bloc: "poitiers", plus: ["om"], moins: ["retrait_om", "frais_om"], principal: true },
+  { cle: "poitiers_momo", libelle: "MOMO POITIERS", bloc: "poitiers", plus: ["momo"], moins: ["retrait_momo", "frais_momo"], principal: true },
+  // Soldes « F3 / OM / MOMO LES LILAS » et « E DR TIM » retirés le 02/12/2026 avec le bloc Lilas.
+  // « E DR TIM » était un cas à part : sans `bloc` ni `apport`, il ne faisait que reporter J-1
+  // indéfiniment — il ne pouvait structurellement jamais bouger, et affichait donc zéro depuis
+  // l'origine. Ne pas le confondre avec « E DR TIM FINANCE » (`edrtim_finance`), qui a son bloc
+  // et reste en place.
   { cle: "carte_visa", libelle: "CARTE VISA", bloc: "carte_visa", plus: ["depot", "autres"], moins: ["retrait"], principal: true },
   { cle: "edrtim_finance", libelle: "E DR TIM FINANCE", bloc: "edrtim_finance", plus: ["especes", "cheque", "autres"], moins: ["retrait"], principal: true },
   { cle: "medicaments", libelle: "Solde Médicaments", bloc: "medicaments", plus: ["especes", "cheque", "autres"], moins: ["retrait"], principal: false },
   // Pas de solde `biodiagnostic` : ses recettes sont dans le F3 POITIERS (voir ci-dessus).
-  { cle: "biodiagnostic_advens", libelle: "Solde Biodiagnostic Advens", bloc: "biodiagnostic_advens", plus: ["especes", "cheque", "autres"], moins: ["retrait"], principal: false },
+  // Pas de solde `biodiagnostic_advens` non plus depuis le 02/12/2026 (retiré) : son argent est
+  // désormais compté dans le solde `advens` ci-dessous, via son `apport`. Décision du
+  // propriétaire : éviter que le même argent apparaisse dans deux tuiles à la fois.
   { cle: "med_esthetic", libelle: "Solde MED-Esthetic", bloc: "med_esthetic", plus: ["especes", "cheque", "autres"], moins: ["retrait"], principal: false },
+  // Ajouté le 02/12/2026 : le bloc `autres` n'alimentait aucun solde — 76,9 M FCFA encaissés
+  // depuis le 15/10 sans aucune tuile pour en rendre compte. ADVENS comble ce trou et absorbe
+  // l'ancien solde `biodiagnostic_advens` par apport, pour les mêmes raisons qui tenaient
+  // Biodiagnostic 1 hors du F3 : cet argent-là n'a pas sa place dans une caisse POITIERS/LILAS.
+  { cle: "advens", libelle: "ADVENS", bloc: "autres",
+    plus: ["tdm", "partage", "quantiferon", "tepscan", "therapie_vie", "therapie_sommeil", "invest_advens", "autres"],
+    moins: [],
+    apports: [{ bloc: "biodiagnostic_advens", plus: ["especes", "cheque", "autres"], moins: ["retrait"] }],
+    principal: true },
 ];
 export const SOLDES_PRINCIPAUX = SOLDES.filter((s) => s.principal);
 

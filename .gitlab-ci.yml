@@ -50,6 +50,28 @@ test_job:
     - npm run test:push
     - npm run test:rappels
     - npm run test:servicesNotifs
+    # RH, paie et actes
+    - npm run test:vuerh
+    - npm run test:immat
+    - npm run test:actes
+    - npm run test:identite
+    - npm run test:allocation
+    - npm run test:retenue
+    - npm run test:anciennete
+    - npm run test:recalcul
+    - npm run test:echeances
+    # Multi-société et périmètre
+    - npm run test:multiSociete
+    - npm run test:perimetre
+    # Finances : clôture et brouillon de saisie
+    - npm run test:cloture
+    - npm run test:brouillon
+    # Outils et formats
+    - npm run test:classeur
+    - npm run test:csv
+    - npm run test:format
+    - npm run test:reglages
+    - npm run test:tickets
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "main"'
 

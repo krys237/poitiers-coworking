@@ -6,11 +6,12 @@ import { estGrandLivreConfigure } from "./lib/scopeEntite";
 import { journaliser } from "./lib/journal";
 
 import { calculerSoldes, recetteTotale, periodeDe, Mouvements, Soldes } from "./lib/tresorerie";
+import { planDeRejeu, periodesFigees } from "./lib/cloture";
 import { lireReglages } from "./parametres";
 import { internal } from "./_generated/api";
 
 type Ctx = QueryCtx | MutationCtx;
-// Lot 8 : les 9 blocs / 13 soldes de `lib/tresorerie.ts` sont propres à POITIERS.
+// Lot 8 : les 8 blocs / 9 soldes de `lib/tresorerie.ts` sont propres à POITIERS.
 // Toute autre société reçoit un refus poli (retour vide avec drapeau explicite, pas une exception).
 async function verifierGrandLivre(ctx: Ctx, entiteId: Id<"entites"> | undefined) {
   if (!entiteId) return { configure: true as const, entiteNom: undefined };
@@ -85,15 +86,36 @@ export const journee = query({
 });
 
 // Recalcule en chaîne les journées suivantes (report J-1) après une modification.
-async function recalculerSuivantes(ctx: MutationCtx, date: string) {
+// Propage les soldes sur les journées postérieures — SANS jamais réécrire une journée clôturée.
+//
+// Corrigé le 02/12/2026 (§ 5 de `ETAT-DU-PROJET.md`) : cette fonction parcourait toutes les
+// journées suivantes sans regarder leur période, donc une correction sur un mois ouvert
+// réécrivait les soldes d'un mois clos. La règle est maintenant dans `lib/cloture.ts`, et elle
+// est unique : une journée clôturée est laissée intacte, et la chaîne reprend depuis ses soldes
+// STOCKÉS. La propagation ne s'arrête donc pas à la clôture — les journées ouvertes situées
+// après un mois clos doivent rester justes, en repartant d'une ouverture figée.
+//
+// Rend la liste des périodes qu'elle a refusé de toucher, pour que l'appelant puisse en rendre
+// compte au lieu de laisser croire à une propagation complète.
+async function recalculerSuivantes(ctx: MutationCtx, date: string): Promise<{ periodesFigees: string[] }> {
   const suivantes = await ctx.db.query("journeesFinancieres").withIndex("by_date", (q) => q.gt("date", date)).order("asc").collect();
+  const cloturees = new Set((await ctx.db.query("cloturesFinancieres").collect()).map((c) => c.periode));
+  const plan = planDeRejeu(suivantes, cloturees);
+
   let prev = await ctx.db.query("journeesFinancieres").withIndex("by_date", (q) => q.eq("date", date)).unique();
-  for (const s of suivantes) {
+  for (const { journee: s, action } of plan) {
+    if (action === "figee") {
+      // Journée immuable : on ne la touche pas, mais ses soldes stockés deviennent l'ouverture
+      // de la suivante — sans quoi la chaîne en aval repartirait de zéro.
+      prev = s;
+      continue;
+    }
     const ouverture = s.soldesOuvertureManuels ? s.soldesOuverture : (prev?.soldes ?? {});
     const soldes = calculerSoldes(ouverture, s.mouvements);
     await ctx.db.patch(s._id, { soldesOuverture: ouverture, soldes });
     prev = { ...s, soldesOuverture: ouverture, soldes };
   }
+  return { periodesFigees: periodesFigees(plan) };
 }
 
 // Écriture d'une journée (utilisée par la mutation publique et par le seed).
@@ -402,23 +424,72 @@ export const supprimerJourneesBlanches = internalMutation({
 // formule sur une ouverture héritée de l'ancienne — une chaîne bâtarde, et des chiffres que
 // personne ne peut rapprocher d'un relevé. Ne touche à aucun mouvement : elle ne fait que
 // recalculer ouvertures, soldes et recette, et rend le détail de ce qui a bougé.
+// LE rejeu manuel de la chaîne — à lancer après tout changement de `lib/tresorerie.ts`.
+//
+// C'est l'outil du constat É4 de `docs/coherence/ECARTS-CHIFFRES-DERIVES.md` : le tableau de bord
+// lit les soldes STOCKÉS (`kpi`) tandis que l'écran Financier les RECALCULE avec la formule
+// courante. Sans ce rejeu après un changement de formule, les deux écrans cessent de dire la
+// même chose. Rien ne le force encore — d'où ce commentaire, et le compte rendu détaillé.
+//
+// Consolidé le 02/12/2026 : il existait un instant DEUX mutations de rejeu, dont une seule
+// respectait la clôture. Deux outils aux noms voisins, dont un dangereux, c'est le piège où
+// quelqu'un appelle le mauvais — elles sont fusionnées ici, sous le nom déjà documenté.
+//
+// Les journées clôturées sont IGNORÉES, jamais réécrites (règle unique de `lib/cloture.ts`), et
+// la chaîne reprend depuis leurs soldes stockés. Idempotente : n'écrit que ce qui change
+// réellement, donc un second passage sur une chaîne à jour ne produit aucune écriture.
 export const recalculerToutesLesJournees = internalMutation({
   args: {},
   handler: async (ctx) => {
     const journees = await ctx.db.query("journeesFinancieres").withIndex("by_date").collect();
+    const cloturees = new Set((await ctx.db.query("cloturesFinancieres").collect()).map((c) => c.periode));
+    const plan = planDeRejeu(journees, cloturees);
+
+    const avantParCle = (j: Doc<"journeesFinancieres"> | undefined, cle: string) => Math.round(j?.soldes?.[cle] ?? 0);
+    const derniere = plan.length ? plan[plan.length - 1].journee : undefined;
+    const soldesAvant = { poitiers_f3: avantParCle(derniere, "poitiers_f3"), advens: avantParCle(derniere, "advens") };
+
     const changements: { date: string; avant: number; apres: number }[] = [];
+    let recalculees = 0;
+    let figees = 0;
     let precedent: Soldes | null = null;
-    for (const j of journees) {
+
+    for (const { journee: j, action } of plan) {
+      if (action === "figee") {
+        precedent = j.soldes;
+        figees++;
+        continue;
+      }
       const ouverture = j.soldesOuvertureManuels ? j.soldesOuverture : (precedent ?? {});
       const soldes = calculerSoldes(ouverture, j.mouvements);
       const recette = recetteTotale(j.mouvements);
+
       const avant = Math.round(j.soldes?.poitiers_f3 ?? 0);
       const apres = Math.round(soldes.poitiers_f3 ?? 0);
       if (avant !== apres) changements.push({ date: j.date, avant, apres });
-      await ctx.db.patch(j._id, { soldesOuverture: ouverture, soldes, recetteTotale: recette });
+
+      const inchange =
+        JSON.stringify(j.soldesOuverture) === JSON.stringify(ouverture) &&
+        JSON.stringify(j.soldes) === JSON.stringify(soldes) &&
+        j.recetteTotale === recette;
+      if (!inchange) {
+        await ctx.db.patch(j._id, { soldesOuverture: ouverture, soldes, recetteTotale: recette });
+        recalculees++;
+      }
       precedent = soldes;
     }
-    return { journees: journees.length, f3Modifies: changements.length, changements };
+
+    return {
+      journees: plan.length,
+      recalculees,
+      journeesFigees: figees,
+      periodesFigees: periodesFigees(plan),
+      derniereDate: derniere?.date ?? null,
+      soldesAvant,
+      soldesApres: { poitiers_f3: Math.round(precedent?.poitiers_f3 ?? 0), advens: Math.round(precedent?.advens ?? 0) },
+      f3Modifies: changements.length,
+      changements,
+    };
   },
 });
 
