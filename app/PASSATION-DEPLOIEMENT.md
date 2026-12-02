@@ -509,6 +509,72 @@ Pour qu'ADVENS porte le cumul complet, il faut que le DAF saisisse une ouverture
 
 ---
 
+## 7 quinquies. NOTIFICATIONS — l'état exact des accès (02/12/2026)
+
+**Tout le code est livré et en production** depuis le 23/11 : `notifications.*` (8 fonctions),
+`pushFirebase.expedierPush`, `rappels.*` (6 rappels), la table des appareils, `src/lib/push.ts`,
+et le service worker qui porte le push (`src/sw.ts`, via `vite-plugin-pwa` en `injectManifest` —
+**il n'y a pas de `firebase-messaging-sw.js` séparé**, ne pas en chercher un).
+
+Il ne manquait que des accès. État au 02/12 :
+
+| | Recette (`coordinated-clam-865`) | Production (`focused-chipmunk-580`) |
+|---|---|---|
+| 6 × `VITE_FIREBASE_*` (Vercel) | ✅ posées, portée Production | ❌ à poser |
+| `FIREBASE_SERVICE_ACCOUNT` (Convex) | ✅ posé | ❌ à poser |
+| `NOTIFICATION_HUB_API_KEY` | **jamais** — décision : recette en simulation | ❌ bloqué, voir § 8 |
+| `ULTRAMSG_*` | absentes | ✅ présentes |
+| `RESEND_API_KEY` | absente | ✅ présente |
+
+Projet Firebase : **`coworking-test-b07fc`**. ⚠️ Son nom porte « test ». Les jetons d'appareil
+sont **propres à un projet Firebase** : si un projet définitif devait le remplacer, tous les
+appareils enregistrés devraient se réenregistrer. À trancher avant de le poser en production.
+
+### Les deux conditions d'un envoi réel
+
+`lib/transport.modeCanal(clePresente, interrupteurActif)` ne rend « réel » que si **les deux**
+sont vrais. Une clé posée sans interrupteur n'envoie rien — c'est voulu, et ça évite tout envoi
+accidentel au déploiement. Les quatre interrupteurs vivent dans `parametresEntreprise.reglages` :
+`envoiReelActive` (e-mail), `whatsappReelActive` (bulletins via UltraMsg),
+`whatsappNotifsActive` (notifications via le hub), `pushReelActive` (push Firebase).
+
+⚠️ **Relevé le 02/12 : les quatre étaient fermés sur les deux déploiements**, alors que
+`RESEND_API_KEY` et `ULTRAMSG_*` sont posées en production depuis longtemps. `ETAT-DU-PROJET.md`
+affirme « e-mail réel en service » depuis le 28/09 : **c'est faux**, les courriers étaient
+journalisés sans jamais partir.
+
+**Ils ne se basculent PAS depuis la console** : `parametres.enregistrerReglages` est une mutation
+publique gardée par `requireDroit(ctx, "/parametres", "faire")`, donc hors d'atteinte de
+`convex run`. Et c'est préférable : l'écran journalise le changement **sous le nom de celui qui
+décide**, et déclencher l'envoi réel à 88 personnes doit porter un nom. Écran **Paramètres →
+Fonctionnement**.
+
+### Deux pièges Vercel payés ce jour-là
+
+1. **`vercel redeploy` d'un déploiement de la MAUVAISE branche est annulé en silence.** Le
+   premier essai a rendu « The deployment has been canceled » sans autre explication.
+   `vercel inspect` l'a expliqué : l'alias du déploiement choisi portait
+   `poitiers-recette-git-**clean**-…`. Le projet de recette ne construit que `dev` ; son
+   *Ignored Build Step* a donc sauté le build. **Vérifier la branche d'origine d'un déploiement
+   avant de le relancer** — `vercel inspect <url>` et lire les alias. Le chemin fiable reste un
+   push sur la branche de production du projet visé.
+
+2. **Vercel refuse de poser une clé Google sans dire si elle est publique.** `vercel env add` sur
+   `VITE_FIREBASE_API_KEY` rend un JSON de choix (`private` / `public`) au lieu d'écrire, et
+   quatre variables sur six passent — ce qui donne un succès partiel trompeur si l'on ne relit
+   pas `vercel env ls`. La réponse ici est `--type config` : une clé web Firebase est **publique
+   par conception**, elle part dans le bundle et se protège par les restrictions de la console
+   Firebase, pas par le secret. Même traitement pour la clé VAPID, qui est la clé **publique**
+   de la paire.
+
+   **Leçon générale : ne jamais conclure d'un `env add` en boucle qu'il a réussi — relire
+   `vercel env ls` et compter.**
+
+⚠️ **Changer une variable d'environnement Vercel ne reconstruit rien.** Les `VITE_*` sont
+inlinées **au build** : il faut un nouveau déploiement pour qu'elles arrivent dans le bundle.
+
+---
+
 ## 8. Ce qui reste ouvert
 
 ### ⚠️ Arbitrage de PAIE en attente, demandé le 27/11/2026
