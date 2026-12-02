@@ -30,7 +30,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { Flag } from "@/components/ui/flag";
+import { Flag, type FlagVariant } from "@/components/ui/flag";
 import {
   Calendar,
   Lock,
@@ -61,6 +61,29 @@ const fmtDate = (s: string) =>
     month: "long",
     year: "numeric",
   });
+
+
+/**
+ * Présentation des tuiles de soldes du bandeau de consultation.
+ *
+ * Le bandeau était jusqu'au 02/12/2026 une suite de cartes écrites UNE PAR UNE. Conséquence
+ * constatée par le propriétaire le jour même : le solde ADVENS, tout juste ajouté à
+ * `SOLDES_PRINCIPAUX`, n'apparaissait nulle part — et CHÈQUES POITIERS comme CARTE VISA n'y
+ * avaient jamais figuré, bien que marqués `principal`. Le bandeau est donc dérivé de la
+ * constante : tout solde principal s'affiche, et un solde ajouté demain ne peut plus être oublié.
+ *
+ * Cette table ne sert qu'à l'habillage (pastille et sous-titre). Un solde absent d'ici reste
+ * affiché, avec une pastille neutre : l'oubli dégrade la décoration, jamais la visibilité.
+ */
+const HABILLAGE_SOLDE: Record<string, { variant: FlagVariant; mention: string }> = {
+  poitiers_f3: { variant: "especes", mention: "Espèces" },
+  poitiers_cheque: { variant: "finance", mention: "Chèques" },
+  poitiers_om: { variant: "om", mention: "Orange Money" },
+  poitiers_momo: { variant: "momo", mention: "MTN MOMO" },
+  carte_visa: { variant: "direct", mention: "Carte" },
+  edrtim_finance: { variant: "finance", mention: "Finance" },
+  advens: { variant: "direct", mention: "Prestations" },
+};
 
 export function Financier() {
   const { entiteId, nom: entiteNom } = useEntite();
@@ -638,7 +661,7 @@ export function Financier() {
 
       {/* 3. Bandeau de 8 KPI clés - Disposition 4/4 (2 lignes de 4) optimisée pour les grands montants */}
       {/* 3a. MODE SAISIE : quatre chiffres utiles pendant la frappe, et la feuille reste au premier regard
-             (§2 du système de conception). Les 8 soldes par canal sont de la consultation : ils reviennent
+             (§2 du système de conception). Les soldes par canal sont de la consultation : ils reviennent
              en rendant la main. */}
       {peutEditer && (
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 sm:gap-3">
@@ -661,7 +684,7 @@ export function Financier() {
         </div>
       )}
 
-      {/* 3b. Bandeau de 8 soldes par canal (consultation) */}
+      {/* 3b. Bandeau des soldes par canal (consultation) — un par solde principal, dérivé */}
       {!peutEditer && (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
         {/* Recette totale */}
@@ -675,69 +698,31 @@ export function Financier() {
           </div>
         </div>
 
-        {/* F3 Poitiers */}
-        <div className="rounded-xl border border-filet bg-surface p-3 shadow-2xs flex flex-col justify-between hover:border-slate-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-            <span className="truncate">F3 Poitiers</span>
-            <Flag variant="especes" size="sm">Espèces</Flag>
-          </div>
-          <div
-            className={cn(
-              "text-base sm:text-lg font-bold font-mono tabular-nums mt-1.5",
-              (soldes.poitiers_f3 ?? 0) < 0 ? "text-carmin" : "text-encre"
-            )}
-          >
-            {fcfa(soldes.poitiers_f3 ?? 0)}
-          </div>
-        </div>
-
-        {/* OM Poitiers */}
-        <div className="rounded-xl border border-filet bg-surface p-3 shadow-2xs flex flex-col justify-between hover:border-slate-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-            <span className="truncate">OM Poitiers</span>
-            <Flag variant="om" size="sm">Orange Money</Flag>
-          </div>
-          <div
-            className={cn(
-              "text-base sm:text-lg font-bold font-mono tabular-nums mt-1.5",
-              (soldes.poitiers_om ?? 0) < 0 ? "text-carmin" : "text-encre"
-            )}
-          >
-            {fcfa(soldes.poitiers_om ?? 0)}
-          </div>
-        </div>
-
-        {/* MOMO Poitiers */}
-        <div className="rounded-xl border border-filet bg-surface p-3 shadow-2xs flex flex-col justify-between hover:border-slate-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-            <span className="truncate">MOMO Poitiers</span>
-            <Flag variant="momo" size="sm">MTN MOMO</Flag>
-          </div>
-          <div
-            className={cn(
-              "text-base sm:text-lg font-bold font-mono tabular-nums mt-1.5",
-              (soldes.poitiers_momo ?? 0) < 0 ? "text-carmin" : "text-encre"
-            )}
-          >
-            {fcfa(soldes.poitiers_momo ?? 0)}
-          </div>
-        </div>
-
-        {/* E DR TIM Finance */}
-        <div className="rounded-xl border border-filet bg-surface p-3 shadow-2xs flex flex-col justify-between hover:border-slate-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-            <span className="truncate">E DR TIM Finance</span>
-            <Flag variant="finance" size="sm">Finance</Flag>
-          </div>
-          <div
-            className={cn(
-              "text-base sm:text-lg font-bold font-mono tabular-nums mt-1.5",
-              (soldes.edrtim_finance ?? 0) < 0 ? "text-carmin" : "text-encre"
-            )}
-          >
-            {fcfa(soldes.edrtim_finance ?? 0)}
-          </div>
-        </div>
+        {/* Un solde principal = une tuile. Dérivé de `SOLDES_PRINCIPAUX`, jamais recopié. */}
+        {SOLDES_PRINCIPAUX.map((sol) => {
+          const hab = HABILLAGE_SOLDE[sol.cle];
+          const valeur = soldes[sol.cle] ?? 0;
+          return (
+            <div
+              key={sol.cle}
+              className="rounded-xl border border-filet bg-surface p-3 shadow-2xs flex flex-col justify-between hover:border-slate-300 transition-colors"
+              title={formule(sol)}
+            >
+              <div className="flex items-center justify-between gap-1.5 text-xs font-semibold text-slate-600">
+                <span className="truncate">{sol.libelle}</span>
+                <Flag variant={hab?.variant ?? "neutre"} size="sm">{hab?.mention ?? "Solde"}</Flag>
+              </div>
+              <div
+                className={cn(
+                  "text-base sm:text-lg font-bold font-mono tabular-nums mt-1.5",
+                  valeur < 0 ? "text-carmin" : "text-encre"
+                )}
+              >
+                {fcfa(valeur)}
+              </div>
+            </div>
+          );
+        })}
       </div>
       )}
 
