@@ -106,6 +106,7 @@ export function Parametres() {
   const p = useQuery(api.parametres.get);
   const me = useQuery(api.users.me);
   const modeCourrier = useQuery(api.courrier.mode);
+  const modeNotifs = useQuery(api.notifications.modeCanaux);
   const dernierEnreg = useQuery(api.journal.liste, { action: "parametres_modification", limite: 1 });
   const enregistrer = useMutation(api.parametres.enregistrer);
   const enregistrerReglages = useMutation(api.parametres.enregistrerReglages);
@@ -245,7 +246,7 @@ export function Parametres() {
               ["societes", "Sociétés", false],
               ["paie", "Paie & congés", (["responsableRH", "jourPaiement", "congesParMois"] as (keyof Entreprise)[]).some(modifieE) || (["joursBaseDefaut", "plafondSaisie", "pdfAutoCloture", "rappelPremierAvisJours", "rappelHebdoDepuisJours", "rappelQuotidienDepuisJours"] as (keyof Reglages)[]).some(modifieR)],
               ["courrier", "Courrier & e-mail", (["emailExpediteur", "modeleCourrier"] as (keyof Entreprise)[]).some(modifieE) || modifieR("envoiReelActive") || modifieR("whatsappReelActive")],
-              ["fonctionnement", "Fonctionnement", (["crHeureOuverture", "crHeureFermeture", "crSamedi", "crFenetresParPoste", "verrouFinancierMin", "verrouCaisseMin", "iaDocumentsActive"] as (keyof Reglages)[]).some(modifieR)],
+              ["fonctionnement", "Fonctionnement", (["crHeureOuverture", "crHeureFermeture", "crSamedi", "crFenetresParPoste", "verrouFinancierMin", "verrouCaisseMin", "iaDocumentsActive", "whatsappNotifsActive", "pushReelActive"] as (keyof Reglages)[]).some(modifieR)],
               ["roles", "Rôles & accès", modifsD > 0],
               ...(superAdmin ? [["deploiement", "Déploiement", false] as const] : []),
             ] as [Onglet, string, boolean][]).map(([k, l, modifie]) => (
@@ -478,6 +479,40 @@ export function Parametres() {
                 <Grille>
                   <ChampNombre libelle="Délai de modification après saisie" aide="Passé ce délai, la ligne est verrouillée : correction ou suppression par un administrateur seulement, journalisée." unite="min" valeur={r.verrouCaisseMin} onChange={(v) => majR("verrouCaisseMin", v)} className={modif(modifieR("verrouCaisseMin"))} />
                 </Grille>
+              </Bloc>
+              {/* Ajouté le 02/12/2026. Ces deux réglages existaient depuis les lots S3 et S4 dans
+                  le modèle, le validateur et le moteur d'envoi, mais AUCUN écran ne les exposait :
+                  ils étaient donc impossibles à ouvrir. Même défaut que la tuile ADVENS du
+                  récapitulatif financier — un réglage ajouté au modèle sans son contrôle. */}
+              <Bloc titre="Notifications" description="Une notification s'affiche toujours dans l'application. Ces deux canaux servent à atteindre quelqu'un qui ne l'a pas ouverte.">
+                <Interrupteur
+                  libelle="Notifications WhatsApp (hub interne)"
+                  aide={modeNotifs?.whatsapp.cleConfiguree
+                    ? "La clé du hub est définie : activer fait réellement partir les messages WhatsApp."
+                    : "Sans effet tant que NOTIFICATION_HUB_API_KEY n'est pas définie sur le déploiement (onglet Déploiement)."}
+                  valeur={r.whatsappNotifsActive}
+                  onChange={(v) => majR("whatsappNotifsActive", v)}
+                  modifie={modifieR("whatsappNotifsActive")}
+                />
+                <div className="text-2xs">
+                  {modeNotifs === undefined ? "…" : modeNotifs.whatsapp.reel
+                    ? <Flag variant="renseigne" size="xs">envoi réel</Flag>
+                    : <Flag variant="a-renseigner" size="xs">simulation · {!modeNotifs.whatsapp.cleConfiguree ? "clé absente" : "interrupteur fermé"}</Flag>}
+                </div>
+                <Interrupteur
+                  libelle="Notifications push (Firebase)"
+                  aide={modeNotifs?.push.cleConfiguree
+                    ? "Le compte de service Firebase est défini : activer fait réellement partir les notifications push. Elles n'atteignent que les appareils qui se sont enregistrés eux-mêmes."
+                    : "Sans effet tant que FIREBASE_SERVICE_ACCOUNT n'est pas définie sur le déploiement (onglet Déploiement)."}
+                  valeur={r.pushReelActive}
+                  onChange={(v) => majR("pushReelActive", v)}
+                  modifie={modifieR("pushReelActive")}
+                />
+                <div className="text-2xs">
+                  {modeNotifs === undefined ? "…" : modeNotifs.push.reel
+                    ? <Flag variant="renseigne" size="xs">envoi réel</Flag>
+                    : <Flag variant="a-renseigner" size="xs">simulation · {!modeNotifs.push.cleConfiguree ? "compte de service absent" : "interrupteur fermé"}</Flag>}
+                </div>
               </Bloc>
               <Bloc titre="Documents" description="Extraction automatique du titre, de la description et de la catégorie au dépôt.">
                 <Interrupteur libelle="Extraction par IA" aide="Si ANTHROPIC_API_KEY est définie. Désactivé : repli heuristique (nom du fichier, mots-clés)." valeur={r.iaDocumentsActive} onChange={(v) => majR("iaDocumentsActive", v)} modifie={modifieR("iaDocumentsActive")} />
