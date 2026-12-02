@@ -87,7 +87,7 @@ export function ApiReadme() {
   const refuses = derniers.filter((d) => (d.statut ?? 0) >= 400 && (d.statut ?? 0) < 500).length;
   const erreurs = derniers.filter((d) => (d.statut ?? 0) >= 500).length;
   const site = etat?.siteUrl ?? SITE;
-  const exemple = { date: "2026-09-07", entites: "poitiers,lilas" };
+  const exemple = { date: "2026-09-07", entites: "poitiers,autres" };
 
   return (
     <div className="space-y-4">

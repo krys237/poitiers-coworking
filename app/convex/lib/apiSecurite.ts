@@ -19,7 +19,7 @@ export function dateValide(d: string | null | undefined): d is string {
   return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === d;
 }
 
-// entity=poitiers ou entity=poitiers,lilas ; absent = toutes.
+// entity=poitiers ou entity=poitiers,autres ; absent = toutes.
 export function parseEntites(param: string | null | undefined): { ok: true; entites: string[] } | { ok: false; erreur: string } {
   if (!param) return { ok: true, entites: [...ENTITES] };
   const demandees = param.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
