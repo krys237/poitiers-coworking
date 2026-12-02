@@ -229,11 +229,11 @@ Relevées par l'inventaire (`design/bareme/inventaire-calculs.md` §14, 24 point
 qu'elles touchent l'argent :
 
 - **Une absence peut être retenue deux fois** : jours en moins via le planning **et** montant saisi à part.
-- **Le report des soldes du grand livre réécrit des journées de mois déjà clôturés.**
+- ~~**Le report des soldes du grand livre réécrit des journées de mois déjà clôturés.**~~ **CORRIGÉ le 02/12/2026** : la règle vit désormais dans `convex/lib/cloture.ts` — une journée clôturée n'est jamais réécrite, et la chaîne reprend depuis ses soldes stockés. `test:cloture` la verrouille.
 - **La recette du jour peut compter la Carte Visa deux fois** — à confirmer avec la DAF.
 - Le bulletin et le PDF affichent toujours **« / 30 jours »**, même pour un salarié sur une autre base.
 - La tuile « Effectif payé » affiche toujours un **paiement le 5**, quel que soit le réglage.
-- **Les trois sociétés ont les mêmes cotisations**, alors que la légende dit « SESAME non déclarés CNPS ».
+- ~~**Les trois sociétés ont les mêmes cotisations**, alors que la légende dit « SESAME non déclarés CNPS ».~~ **TRANCHÉ ET APPLIQUÉ le 27/11/2026** : SESAME et SOFINA ne subissent plus aucune taxe ni cotisation (`lib/societes.DECLARANTS_SANS_RETENUES`).
 - Les contrôles du barème (taux, tranches, date d'effet) ne sont faits que **dans le navigateur**.
 
 ---
