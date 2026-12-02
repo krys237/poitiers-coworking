@@ -110,6 +110,12 @@ export const SOLDES: Solde[] = [
   // depuis le 15/10 sans aucune tuile pour en rendre compte. ADVENS comble ce trou et absorbe
   // l'ancien solde `biodiagnostic_advens` par apport, pour les mêmes raisons qui tenaient
   // Biodiagnostic 1 hors du F3 : cet argent-là n'a pas sa place dans une caisse POITIERS/LILAS.
+  // ⚠️ `partage` (« Invest ») est compté ici, et ce n'est PAS une décision arrêtée. Le DAF a
+  // confirmé le 02/12/2026 que « Invest » et « Invest Advens » sont bien deux choses distinctes,
+  // mais **le solde auquel « Invest » appartient n'est pas encore défini** — on continue de
+  // l'enregistrer en attendant, et il alimente ADVENS par défaut, faute d'ailleurs où le mettre.
+  // S'il devait en sortir, le solde ADVENS changerait RÉTROACTIVEMENT de 21,5 M (39 journées
+  // depuis le 15/10) : il faudrait relancer `financier.recalculerToutesLesJournees` après coup.
   { cle: "advens", libelle: "ADVENS", bloc: "autres",
     plus: ["tdm", "partage", "quantiferon", "tepscan", "therapie_vie", "therapie_sommeil", "invest_advens", "autres"],
     moins: [],
