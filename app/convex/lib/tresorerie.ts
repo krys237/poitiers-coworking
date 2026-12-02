@@ -85,9 +85,9 @@ export const SOLDES: Solde[] = [
   // caisse. `cheque` retiré le 13/11/2026 : le dépôt chèque n'est pas de la liquidité de caisse, il
   // a désormais sa propre tuile. Et Biodiagnostic 1 y entre, parce que c'est ainsi que la DAF le
   // compte depuis toujours. Le F3 vaut donc espèces + autres + biodiagnostic 1 − retraits.
-  // `frais_banque` imputé ici le 02/12/2026 : la même poche que le retrait qu'il accompagne.
-  // RESTE À CONFIRMER PAR LE DAF — ce pourrait être le solde CHÈQUES (`poitiers_cheque`), qui
-  // porte sa propre tuile depuis le 13/11, plutôt que le F3.
+  // `frais_banque` imputé au F3, et **CONFIRMÉ par le DAF le 02/12/2026** : « les frais bancaires
+  // déduits de F3 ». La même poche que le retrait qu'ils accompagnent. Ce n'est donc plus une
+  // hypothèse de travail — ne pas le basculer sur le solde CHÈQUES sans un nouvel arbitrage.
   { cle: "poitiers_f3", libelle: "F3 POITIERS", bloc: "poitiers", plus: ["especes", "autres"], moins: ["retrait", "frais_banque"],
     apports: [{ bloc: "biodiagnostic", plus: ["especes", "cheque", "autres"], moins: ["retrait"] }], principal: true },
   { cle: "poitiers_cheque", libelle: "CHÈQUES POITIERS", bloc: "poitiers", plus: ["cheque"], moins: [], principal: true },
@@ -110,14 +110,17 @@ export const SOLDES: Solde[] = [
   // depuis le 15/10 sans aucune tuile pour en rendre compte. ADVENS comble ce trou et absorbe
   // l'ancien solde `biodiagnostic_advens` par apport, pour les mêmes raisons qui tenaient
   // Biodiagnostic 1 hors du F3 : cet argent-là n'a pas sa place dans une caisse POITIERS/LILAS.
-  // ⚠️ `partage` (« Invest ») est compté ici, et ce n'est PAS une décision arrêtée. Le DAF a
-  // confirmé le 02/12/2026 que « Invest » et « Invest Advens » sont bien deux choses distinctes,
-  // mais **le solde auquel « Invest » appartient n'est pas encore défini** — on continue de
-  // l'enregistrer en attendant, et il alimente ADVENS par défaut, faute d'ailleurs où le mettre.
-  // S'il devait en sortir, le solde ADVENS changerait RÉTROACTIVEMENT de 21,5 M (39 journées
-  // depuis le 15/10) : il faudrait relancer `financier.recalculerToutesLesJournees` après coup.
+  // ⚠️ `partage` (« Invest ») est VOLONTAIREMENT absent de cette assiette. Arbitrage du
+  // propriétaire du 02/12/2026, après validation du DAF : « Invest n'alimente pas ADVENS, c'est
+  // plutôt Invest Advens qui le fait ». Les deux lignes sont distinctes, et seule la seconde
+  // entre ici.
+  //
+  // Conséquence à connaître : « Invest » n'alimente donc AUCUN solde — il est saisi, conservé et
+  // compté dans la recette du jour, mais aucune tuile ne le suit. C'est l'état assumé en
+  // attendant que le DAF désigne son solde (21 555 900 FCFA sur 39 journées depuis le 15/10).
+  // Le jour où ce solde existera, relancer `financier.recalculerToutesLesJournees`.
   { cle: "advens", libelle: "ADVENS", bloc: "autres",
-    plus: ["tdm", "partage", "quantiferon", "tepscan", "therapie_vie", "therapie_sommeil", "invest_advens", "autres"],
+    plus: ["tdm", "quantiferon", "tepscan", "therapie_vie", "therapie_sommeil", "invest_advens", "autres"],
     moins: [],
     apports: [{ bloc: "biodiagnostic_advens", plus: ["especes", "cheque", "autres"], moins: ["retrait"] }],
     principal: true },

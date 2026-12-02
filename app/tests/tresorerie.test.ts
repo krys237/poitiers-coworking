@@ -108,14 +108,23 @@ check("formule lisible, avec l'apport du laboratoire et les frais bancaires",
     autres: { tdm: 10_000, partage: 20_000, quantiferon: 5_000, tepscan: 3_000, therapie_vie: 7_000, therapie_sommeil: 4_000, invest_advens: 6_000, autres: 2_000 },
     biodiagnostic_advens: { especes: 500_000, cheque: 100_000, autres: 1_000, retrait: 50_000 },
   });
-  const attenduAdvens = 1_000_000 + (10_000 + 20_000 + 5_000 + 3_000 + 7_000 + 4_000 + 6_000 + 2_000) + (500_000 + 100_000 + 1_000 - 50_000);
+  // `partage` (« Invest ») vaut 20 000 dans le jeu d'essai et ne doit PAS être compté : arbitrage
+  // du 02/12/2026, seul « Invest Advens » alimente ADVENS. La ligne est laissée renseignée exprès,
+  // pour que le test échoue si elle revenait dans l'assiette.
+  const attenduAdvens = 1_000_000 + (10_000 + 5_000 + 3_000 + 7_000 + 4_000 + 6_000 + 2_000) + (500_000 + 100_000 + 1_000 - 50_000);
   check("ADVENS somme les lignes du bloc « autres » et l'apport Biodiagnostic Advens", sAdvens.advens === attenduAdvens, { obtenu: sAdvens.advens, attenduAdvens });
+  check("ADVENS n'inclut PAS « Invest » (`partage`), seulement « Invest Advens »",
+    !SOLDES.find((x) => x.cle === "advens")!.plus.includes("partage"), SOLDES.find((x) => x.cle === "advens")!.plus);
+  // Et « Invest » n'alimente aucun autre solde : état assumé, en attendant que le DAF le désigne.
+  check("« Invest » n'alimente aucun solde pour l'instant",
+    !SOLDES.some((x) => x.plus.includes("partage") || (x.apports ?? []).some((a) => a.plus.includes("partage"))),
+    SOLDES.filter((x) => x.plus.includes("partage")).map((x) => x.cle));
 }
 check("il n'existe plus de solde « biodiagnostic_advens »", !SOLDES.some((x) => x.cle === "biodiagnostic_advens"), SOLDES.map((x) => x.cle));
 {
   const f = formule(SOLDES.find((x) => x.cle === "advens")!);
   check("formule ADVENS lisible, avec l'apport Biodiagnostic Advens",
-    f === "J-1 + TDM + Invest + Quantiferon + TEPSCAN + Thérapie de vie + Thérapie de sommeil + Invest Advens + Autres + Biodiagnostic Advens", f);
+    f === "J-1 + TDM + Quantiferon + TEPSCAN + Thérapie de vie + Thérapie de sommeil + Invest Advens + Autres + Biodiagnostic Advens", f);
 }
 
 // --- Trois nouveaux champs d'« Autres prestations » (02/12/2026) : ce sont des recettes réelles ---
