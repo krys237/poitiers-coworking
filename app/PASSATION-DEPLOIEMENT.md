@@ -539,17 +539,21 @@ il reçoit un salaire de base et un barème. Faire dépendre les retenues du dé
 lui passer, ou de porter l'information sur le barème. **C'est une modification du moteur de paie :
 elle se fait dans le dépôt, avec des tests écrits avant, et jamais déléguée.**
 
-### Trois questions du récap financier, en attente de réponse (02/12/2026)
+### Récap financier : deux questions tranchées, une seule encore ouverte (02/12/2026)
 
-1. **Les frais bancaires sont imputés au solde F3** — la même poche que le retrait qu'ils
-   accompagnent. À confirmer par le DAF : ce pourrait être le solde **CHÈQUES**, qui porte sa
-   propre tuile depuis le 13/11. Un mot à changer dans `SOLDES`.
-2. **« Invest » (`partage`) alimente ADVENS par défaut, faute d'ailleurs où le mettre.** Le DAF a
-   confirmé le 02/12 que « Invest » et « Invest Advens » sont distincts, mais **le solde d'« Invest »
-   n'est pas défini**. S'il devait sortir d'ADVENS, le solde changerait **rétroactivement de
-   21,5 M** et il faudrait relancer le rejeu.
-3. **ADVENS part du 25/11 et non du 15/10** (voir § 7 quater). Ouverture de 66 940 400 à saisir si
-   le cumul complet est voulu.
+**Tranchées le jour même, après validation du DAF :**
+
+- **Les frais bancaires sont déduits du F3** — et non du solde CHÈQUES. Confirmé, ce n'est plus
+  une hypothèse de travail : ne pas basculer sans nouvel arbitrage.
+- **« Invest » n'alimente PAS ADVENS ; seul « Invest Advens » le fait.** `partage` a été retiré de
+  l'assiette, et le rejeu relancé : ADVENS est passé de **9 961 500 à 8 197 500** en production.
+- **Pas de J0 pour ADVENS** pour l'instant : le solde mesure depuis l'ouverture manuelle du 25/11,
+  pas depuis l'origine. Une ouverture de 66 940 400 au 25/11 le porterait au cumul complet.
+
+**Encore ouverte :** le solde auquel **« Invest »** appartient. En attendant, il n'alimente
+**aucun** solde — il est saisi et compté dans la recette du jour, mais aucune tuile ne le suit.
+**21 555 900 FCFA sur 39 journées** depuis le 15/10 attendent cette réponse. Le jour où le solde
+sera désigné, relancer `financier.recalculerToutesLesJournees`.
 
 ### Bloquant pour une fusion vers `clean`
 
