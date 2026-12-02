@@ -458,6 +458,57 @@ calquée sur la feuille du DAF. C'est aussi l'explication des soldes « Les Lila
 
 ---
 
+## 7 quater. Le chantier RÉCAP FINANCIER, livré le 02/12/2026
+
+En production le 02/12 (merge `b59ca00`). Quatre demandes, deux lots fabriqués en parallèle par
+des agents, deux parties prises en main directement parce qu'elles touchaient le cœur du grand
+livre.
+
+| | |
+|---|---|
+| Frais de retrait | `frais_om`, `frais_momo`, `frais_banque` — lignes de **sens retrait**, saisies à la main |
+| Solde ADVENS | bloc `autres` entier + apport Biodiagnostic Advens, dont le solde propre est absorbé |
+| Les Lilas et « E DR TIM » | retirés : jamais une écriture en 48 journées. `edrtim_finance` CONSERVÉ |
+| Brouillon de saisie | `localStorage`, clé société × date, péremption 72 h. **Rien en base** |
+| Règle de clôture | `lib/cloture.ts` — corrige le § 5 de `../ETAT-DU-PROJET.md` |
+| Couverture CI | **22 → 40 suites** |
+
+**Le rejeu de chaîne a été lancé en production** (`financier:recalculerToutesLesJournees`) :
+48 journées, 0 figée, `advens` 0 → **9 961 500**, et **`poitiers_f3` inchangé à −220 719**
+(`f3Modifies: 0`). Pas un chiffre existant n'a bougé. Les clés mortes `lilas_*` et `edrtim` ont
+disparu des soldes stockés au passage : le rejeu remplace l'objet entier, il se nettoie seul.
+
+⚠️ **Ce rejeu est OBLIGATOIRE après tout changement de `lib/tresorerie.ts`** — constat É4 de
+`docs/coherence/ECARTS-CHIFFRES-DERIVES.md` : le tableau de bord lit les soldes **stockés**,
+l'écran Financier les **recalcule**. Sans rejeu, les deux écrans cessent de dire la même chose.
+
+### Deux pièges payés ce jour-là
+
+1. **Une tuile de solde n'apparaît pas forcément quand on ajoute le solde.** J'avais vérifié que
+   les tuiles dérivaient de `SOLDES_PRINCIPAUX` — vrai de l'accordéon et de l'éditeur J0, **faux
+   du bandeau de consultation**, qui était une suite de cartes écrites une par une. ADVENS était
+   calculé, stocké, et invisible. Le même défaut cachait plus ancien : CHÈQUES POITIERS et
+   CARTE VISA n'y avaient **jamais** figuré malgré leur `principal: true`. Le bandeau est
+   désormais dérivé. **Leçon : vérifier qu'un écran dérive d'une constante ne suffit pas s'il la
+   dérive à un endroit et la recopie à un autre.**
+
+2. **Deux mutations de rejeu coexistaient, dont une seule respectait la clôture.** Deux outils aux
+   noms voisins dont un dangereux : c'est la configuration où quelqu'un appelle le mauvais. Elles
+   sont fusionnées sous `recalculerToutesLesJournees`, le nom que documente É4.
+
+### Le solde ADVENS ne part pas de l'origine, et c'est voulu
+
+Il affiche **9 961 500** et non les **76 901 900** encaissés depuis le 15/10. La cause est une
+**ouverture saisie à la main le 25/11** : une ouverture manuelle remplace le report de la veille,
+par construction, et elle ne portait aucune valeur `advens` — le solde accumule donc depuis le
+25/11. Vérifié au franc : le cumul depuis cette date vaut exactement 9 961 500.
+
+C'est la même mécanique qui a remis `edrtim_finance` à zéro alors qu'il portait 8 000 du 27/10.
+Pour qu'ADVENS porte le cumul complet, il faut que le DAF saisisse une ouverture `advens` de
+**66 940 400** à la date du 25/11 — décision en attente.
+
+---
+
 ## 8. Ce qui reste ouvert
 
 ### ⚠️ Arbitrage de PAIE en attente, demandé le 27/11/2026
@@ -487,6 +538,18 @@ Le point d'entrée est `lib/paie.computeBulletin`, qui ne connaît pas le décla
 il reçoit un salaire de base et un barème. Faire dépendre les retenues du déclarant demande de le
 lui passer, ou de porter l'information sur le barème. **C'est une modification du moteur de paie :
 elle se fait dans le dépôt, avec des tests écrits avant, et jamais déléguée.**
+
+### Trois questions du récap financier, en attente de réponse (02/12/2026)
+
+1. **Les frais bancaires sont imputés au solde F3** — la même poche que le retrait qu'ils
+   accompagnent. À confirmer par le DAF : ce pourrait être le solde **CHÈQUES**, qui porte sa
+   propre tuile depuis le 13/11. Un mot à changer dans `SOLDES`.
+2. **« Invest » (`partage`) alimente ADVENS par défaut, faute d'ailleurs où le mettre.** Le DAF a
+   confirmé le 02/12 que « Invest » et « Invest Advens » sont distincts, mais **le solde d'« Invest »
+   n'est pas défini**. S'il devait sortir d'ADVENS, le solde changerait **rétroactivement de
+   21,5 M** et il faudrait relancer le rejeu.
+3. **ADVENS part du 25/11 et non du 15/10** (voir § 7 quater). Ouverture de 66 940 400 à saisir si
+   le cumul complet est voulu.
 
 ### Bloquant pour une fusion vers `clean`
 
