@@ -1,4 +1,4 @@
-import { query, mutation } from "./_generated/server";
+import { query, mutation, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import { Doc } from "./_generated/dataModel";
 import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
@@ -625,3 +625,167 @@ export const confirmerReceptionConforme = mutation({
   },
 });
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Changer le fournisseur d'un bon encore en préparation, d'un seul clic
+//
+// Demande du propriétaire du 02/12/2026. Jusqu'ici, corriger un fournisseur
+// imposait d'ouvrir le mode édition du bon entier, qui repasse par `modifier` —
+// et `modifier` RECALCULE les antécédents du registre. Sur un bon dont les
+// anciennes quantités ont été saisies à la main (démarrage à froid), cela peut
+// les remplacer par celles d'un antécédent en base. Changer un fournisseur ne
+// doit rien coûter d'autre que le fournisseur : d'où cette mutation étroite,
+// qui ne touche QUE `fournisseurId`.
+//
+// Le changement laisse une ligne dans le fil du bon : une réaffectation
+// silencieuse d'un bon d'achat ne doit pas être possible.
+// ─────────────────────────────────────────────────────────────────────────────
+export const changerFournisseur = mutation({
+  args: {
+    entiteId: v.optional(v.id("entites")),
+    commandeId: v.id("commandes"),
+    fournisseurId: v.optional(v.id("fournisseurs")),
+  },
+  handler: async (ctx, { entiteId, commandeId, fournisseurId }) => {
+    const user = await requireDroit(ctx, "/commandes", "faire");
+    await requireEntiteSiFournie(ctx, entiteId);
+
+    const c = await ctx.db.get(commandeId);
+    if (!c) throw new Error("Commande introuvable.");
+    if (entiteId && c.entiteId && c.entiteId !== entiteId) {
+      throw new Error("Ce bon n'appartient pas à la société sélectionnée.");
+    }
+    // Même règle, et même phrase, que `modifier` : un bon transmis ne se retouche plus.
+    if (c.statut !== "preparation" && c.statut !== "rejetee") {
+      throw new Error(
+        `Seul un bon au statut "Préparation" (ou "Rejeté") peut changer de fournisseur. Ce bon est actuellement "${c.statut}".`
+      );
+    }
+
+    let nouveau: Doc<"fournisseurs"> | null = null;
+    if (fournisseurId) {
+      nouveau = await ctx.db.get(fournisseurId);
+      if (!nouveau) throw new Error("Fournisseur introuvable.");
+      if (!nouveau.actif) throw new Error(`Le fournisseur « ${nouveau.nom} » est désactivé.`);
+      if (c.entiteId && nouveau.entiteId && nouveau.entiteId !== c.entiteId) {
+        throw new Error(`Le fournisseur « ${nouveau.nom} » appartient à une autre société.`);
+      }
+    }
+
+    const ancien = c.fournisseurId ? await ctx.db.get(c.fournisseurId) : null;
+    const memeFournisseur = (c.fournisseurId ?? null) === (fournisseurId ?? null);
+    if (memeFournisseur) {
+      return { reference: c.reference, ancien: ancien?.nom ?? null, nouveau: nouveau?.nom ?? null, inchange: true };
+    }
+
+    const nomAncien = ancien?.nom ?? "non spécifié";
+    const nomNouveau = nouveau?.nom ?? "non spécifié";
+    await ctx.db.patch(commandeId, {
+      fournisseurId,
+      commentaires: [
+        ...c.commentaires,
+        {
+          auteur: user.nom ?? user.email ?? "—",
+          texte: `Fournisseur : ${nomAncien} → ${nomNouveau}`,
+          date: new Date().toISOString(),
+        },
+      ],
+    });
+
+    return { reference: c.reference, ancien: ancien?.nom ?? null, nouveau: nouveau?.nom ?? null, inchange: false };
+  },
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Correction ponctuelle — trois bons de médicaments saisis en « Fournitures générales »
+//
+// Constat du propriétaire le 02/12/2026 : CMD-2026-038, 039 et 040 portent du
+// glucose, de la ceftriaxone, de la gentamicine, du paracétamol et de la
+// vitamine B, mais ont été créés dans la famille `fourniture`.
+//
+// Patron de `financier.corrigerImputationVisa` : on vérifie la valeur ATTENDUE
+// avant d'écrire, et tout refus est motivé dans le compte rendu. Si quelqu'un a
+// touché à un bon entre-temps, la mutation s'arrête sur ce bon au lieu
+// d'écraser. Elle est donc rejouable sans risque.
+//
+// Seul `type` est touché. Ni le statut, ni les lignes, ni les antécédents saisis
+// à la main : vérifié le 02/12, aucun des cinq produits n'existe dans la famille
+// `medicale`, donc la bascule n'hérite d'aucun antécédent et pas un chiffre ne
+// bouge. La référence `CMD-2026-NNN` est séquentielle par ANNÉE, pas par type :
+// la numérotation reste intacte.
+// ─────────────────────────────────────────────────────────────────────────────
+const RECATEGORISATIONS = [
+  { reference: "CMD-2026-038", typeAttendu: "fourniture", typeCible: "medicale" },
+  { reference: "CMD-2026-039", typeAttendu: "fourniture", typeCible: "medicale" },
+  { reference: "CMD-2026-040", typeAttendu: "fourniture", typeCible: "medicale" },
+] as const;
+
+export const recategoriserBonsMalClasses = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const faites: { reference: string; de: string; vers: string; produits: string[] }[] = [];
+    const ignorees: { reference: string; raison: string }[] = [];
+
+    for (const r of RECATEGORISATIONS) {
+      // `.unique()` est écarté exprès : depuis le multi-société, la séquence de
+      // référence est propre à chaque société, donc deux sociétés peuvent porter
+      // la même référence. Un doublon doit être signalé, pas levé en exception.
+      const trouves = await ctx.db
+        .query("commandes")
+        .withIndex("by_reference", (q) => q.eq("reference", r.reference))
+        .collect();
+
+      if (trouves.length === 0) {
+        ignorees.push({ reference: r.reference, raison: "bon introuvable" });
+        continue;
+      }
+      if (trouves.length > 1) {
+        ignorees.push({
+          reference: r.reference,
+          raison: `${trouves.length} bons portent cette référence (sociétés distinctes) — correction refusée, à désigner par identifiant`,
+        });
+        continue;
+      }
+
+      const c = trouves[0];
+      if (c.type === r.typeCible) {
+        ignorees.push({ reference: r.reference, raison: `déjà en « ${r.typeCible} » — correction sans objet` });
+        continue;
+      }
+      if (c.type !== r.typeAttendu) {
+        ignorees.push({
+          reference: r.reference,
+          raison: `type « ${c.type} », attendu « ${r.typeAttendu} » — modifié depuis le constat, correction refusée`,
+        });
+        continue;
+      }
+      if (c.statut !== "preparation") {
+        ignorees.push({
+          reference: r.reference,
+          raison: `statut « ${c.statut} », attendu « preparation » — le bon a avancé, correction refusée`,
+        });
+        continue;
+      }
+
+      await ctx.db.patch(c._id, {
+        type: r.typeCible,
+        commentaires: [
+          ...c.commentaires,
+          {
+            auteur: "Correction technique",
+            texte: `Catégorie corrigée : Fournitures générales → Pharmacie & Médicaments (demande du propriétaire du 02/12/2026).`,
+            date: new Date().toISOString(),
+          },
+        ],
+      });
+      faites.push({
+        reference: r.reference,
+        de: r.typeAttendu,
+        vers: r.typeCible,
+        produits: c.lignes.map((l) => l.produit),
+      });
+    }
+
+    return { faites, ignorees };
+  },
+});

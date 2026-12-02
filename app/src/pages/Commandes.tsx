@@ -3,6 +3,7 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useEntite } from "@/app/EntiteActive";
+import { usePeut } from "@/auth/useMe";
 import { parseCsvLignes, exportCsvLignes, totalCommande, normaliserCleProduit } from "../../convex/lib/commandes";
 import { fcfa, messageErreur } from "../lib/format";
 import { Button } from "@/components/ui/button";
@@ -98,6 +99,102 @@ function telechargerFichier(nom: string, contenu: string) {
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Le fournisseur d'un bon encore en préparation se change d'un clic sur son nom.
+ *
+ * Demande du propriétaire du 02/12/2026. Passe par `commandes.changerFournisseur`,
+ * qui ne touche QUE le fournisseur — et non par le mode édition du bon entier, qui
+ * recalcule les antécédents du registre.
+ *
+ * Le bouton n'apparaît que si le membre a le droit « Faire » sur le module : une
+ * action qu'on n'a pas le droit d'exercer ne doit pas s'afficher.
+ */
+function CelluleFournisseur({
+  nom,
+  fournisseurId,
+  fournisseurs,
+  modifiable,
+  enregistrer,
+}: {
+  nom: string | null;
+  fournisseurId: string | null;
+  fournisseurs: any[];
+  modifiable: boolean;
+  enregistrer: (fournisseurId: string) => Promise<void>;
+}) {
+  const [ouvert, setOuvert] = useState(false);
+  const [enCours, setEnCours] = useState(false);
+
+  const afficherNom = nom ? (
+    <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+      <Building2 className="h-3 w-3 text-slate-400" />
+      {nom}
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1 text-encre-pale">
+      <Building2 className="h-3 w-3 text-slate-300" />
+      {modifiable ? "Choisir…" : "—"}
+    </span>
+  );
+
+  if (!modifiable) return afficherNom;
+
+  if (!ouvert) {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOuvert(true);
+        }}
+        disabled={enCours}
+        title="Changer le fournisseur de ce bon"
+        className="-mx-1 inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-ocean-brume/60 focus:bg-ocean-brume/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-ocean-profond disabled:opacity-60"
+      >
+        {afficherNom}
+        <Pencil className="h-2.5 w-2.5 shrink-0 text-slate-400" aria-hidden="true" />
+      </button>
+    );
+  }
+
+  return (
+    <select
+      autoFocus
+      disabled={enCours}
+      defaultValue={fournisseurId ?? ""}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") setOuvert(false);
+      }}
+      onBlur={() => setOuvert(false)}
+      onChange={async (e) => {
+        const choisi = e.target.value;
+        if (choisi === (fournisseurId ?? "")) {
+          setOuvert(false);
+          return;
+        }
+        setEnCours(true);
+        try {
+          await enregistrer(choisi);
+          setOuvert(false);
+        } finally {
+          setEnCours(false);
+        }
+      }}
+      className="h-7 w-full min-w-[9rem] rounded-md border border-ocean-profond bg-white px-1.5 text-xs text-encre focus:outline-none"
+      aria-label="Fournisseur du bon"
+    >
+      <option value="">— Aucun fournisseur —</option>
+      {fournisseurs.map((f: any) => (
+        <option key={String(f._id)} value={String(f._id)}>
+          {f.nom} {f.ville ? `(${f.ville})` : ""}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function CommandesContenu() {
   const me = useQuery(api.users.me);
   const [type, setType] = useState<TypeCommande>("medicale");
@@ -122,6 +219,25 @@ function CommandesContenu() {
   const supprimer = useMutation(api.commandes.supprimer);
   const changerStatut = useMutation(api.commandes.changerStatut);
   const commenter = useMutation(api.commandes.commenter);
+  const changerFournisseur = useMutation(api.commandes.changerFournisseur);
+  const peutFaire = usePeut("/commandes", "faire");
+
+  // Changement de fournisseur en ligne, sur un bon encore retouchable.
+  const onChangerFournisseur = async (commandeId: string, nouveau: string) => {
+    try {
+      const r = await changerFournisseur({
+        entiteId: entiteIdTyped,
+        commandeId: commandeId as any,
+        fournisseurId: nouveau ? (nouveau as any) : undefined,
+      });
+      if (r.inchange) return;
+      toast.success(`Bon ${r.reference} — fournisseur mis à jour`, {
+        description: `${r.ancien ?? "non spécifié"} → ${r.nouveau ?? "non spécifié"}`,
+      });
+    } catch (err) {
+      toast.error("Erreur de changement de fournisseur", { description: messageErreur(err) });
+    }
+  };
 
   // État de modification d'un bon en préparation
   const [enModeEdition, setEnModeEdition] = useState(false);
@@ -1316,14 +1432,15 @@ function CommandesContenu() {
                           {fmtDate(c.date)}
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-xs">
-                          {c.fournisseur ? (
-                            <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-                              <Building2 className="h-3 w-3 text-slate-400" />
-                              {c.fournisseur.nom}
-                            </span>
-                          ) : (
-                            <span className="text-encre-pale">—</span>
-                          )}
+                          <CelluleFournisseur
+                            nom={c.fournisseur?.nom ?? null}
+                            fournisseurId={c.fournisseurId ? String(c.fournisseurId) : null}
+                            fournisseurs={fournisseurs ?? []}
+                            modifiable={
+                              peutFaire && (c.statut === "preparation" || c.statut === "rejetee")
+                            }
+                            enregistrer={(choisi) => onChangerFournisseur(id, choisi)}
+                          />
                         </TableCell>
                         <TableCell className="leading-tight">
                           <div className="text-[13px] font-semibold">{c.libelle ?? "—"}</div>
