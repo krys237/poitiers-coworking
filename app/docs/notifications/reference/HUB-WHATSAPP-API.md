@@ -580,9 +580,64 @@ Bonnes pratiques communes :
 - ☐ Aucune donnée de santé ni secret dans `metadata` ; clé masquée dans les logs.
 - ☐ Test réel sur un numéro interne : statut `delivered` constaté.
 
+## 12 bis. Documents en pièce jointe — DÉCOUVERT le 07/12/2026, absent de cette doc
+
+> Cette section n'est pas de l'administrateur : elle a été établie en **sondant le hub**, parce que
+> la documentation ci-dessus ne mentionne ni document, ni média, ni PDF. L'administrateur a
+> confirmé la capacité ; le hub en a donné le contrat. À faire valider par lui.
+
+Le hub **porte les documents**, par un endpoint `POST /media/` qui n'est décrit nulle part
+ailleurs. Son `OPTIONS` est la source de ce qui suit.
+
+```
+POST /media/          multipart/form-data
+  file     : le fichier (PDF, image)
+  purpose  : template_example | message
+→ 201 {"id": "<uuid>", "type": "document", "mime_type": "application/pdf",
+       "size": …, "filename": …, "sha256": …, "expires_at": …}
+```
+
+| `purpose` | Usage |
+|---|---|
+| `template_example` | le fichier d'exemple **exigé** par un modèle à en-tête `DOCUMENT` ; son `id` se cite dans `header.example` |
+| `message` | l'envoi réel. « **Transmis aussitôt à Meta depuis le numéro d'envoi de l'application ; le hub ne garde pas le contenu.** » |
+
+**Deux conséquences qui comptent pour des bulletins de paie :**
+
+1. Le hub **ne conserve pas** le contenu d'un `purpose=message`. C'est exactement ce qu'on veut
+   pour un bulletin : il traverse, il n'est pas stocké chez un tiers de plus.
+2. Un fichier identique encore valable est **déduit par son empreinte** et réutilisé (même `id`,
+   réponse `200` au lieu de `201`). Un renvoi du même bulletin ne redépose donc rien.
+
+L'identifiant se cite dans l'en-tête du message : `{"document": {"id": …}}` — ou
+`{"image": {"id": …}}`. Et `expires_at` est à respecter : passé ce délai, il faut redéposer.
+
+**Un modèle à en-tête document** se propose donc ainsi, et c'est l'erreur du sondage qui l'a
+révélé (`422` : « header.example : identifiant d'un fichier d'exemple déposé avec POST /media/ ») :
+
+```json
+{
+  "name": "coworking_…",
+  "header": {"format": "DOCUMENT", "example": "<id rendu par POST /media/ purpose=template_example>"},
+  "body": {"text": "…", "examples": ["…"]}
+}
+```
+
+⚠️ **Le préfixe des modèles est celui de l'APPLICATION, pas celui du client.** Ici `coworking_`,
+pas `poitiers_` — les huit premiers modèles ont dû être renommés. Le hub le dit sans ambiguïté :
+« name : doit commencer par « coworking_ » ».
+
+💡 **Et la leçon de méthode** : le hub documente lui-même ses règles. `GET /me/` donne les scopes
+et l'expiration de la clé, `OPTIONS <endpoint>` décrit les champs, et un `422` liste **tous** les
+problèmes d'un coup. Sonder avec un nom volontairement invalide ne crée rien et répond à plusieurs
+questions à la fois — c'est plus rapide et plus sûr que d'écrire à l'administrateur.
+
+---
+
 ## 13. Hors périmètre aujourd'hui
 
-- **Messages libres** (sans modèle) : non supportés.
+- ~~**Messages libres** (sans modèle) : non supportés.~~ *(toujours vrai, mais voir § 12 bis : un
+  document s'envoie bien, dans l'en-tête d'un modèle approuvé.)*
 - **Réponses des utilisateurs** : un utilisateur qui répond au numéro WhatsApp n'est lu par personne. Ne demandez pas de réponse dans vos modèles.
 - **Désinscription** : gérée par l'administrateur du hub (liste d'exclusion). Si un utilisateur vous demande de ne plus recevoir de messages WhatsApp, transmettez sa demande.
 

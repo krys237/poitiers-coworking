@@ -113,14 +113,14 @@ modifiables.
 
 | Modèle | Lot | Variables (dans l'ordre) |
 |---|---|---|
-| `poitiers_bon_a_valider` | S3 | 1 référence · 2 nom du demandeur |
-| `poitiers_bon_arbitre` | S3 | 1 référence · 2 décision · 3 motif |
-| `poitiers_litige_commande` | S3 | 1 référence · 2 motif |
-| `poitiers_intervention_a_arbitrer` | S3 | 1 référence · 2 objet |
-| `poitiers_intervention_suite` | S3 | 1 référence · 2 décision |
-| `poitiers_document_partage` | S3 | 1 titre · 2 nom du déposant |
-| `poitiers_rappel_compte_rendu` | **S5** | 1 date · 2 heure de fermeture |
-| `poitiers_dossier_en_attente` | **S5** | 1 référence · 2 durée d'attente |
+| `coworking_bon_a_valider` | S3 | 1 référence · 2 nom du demandeur |
+| `coworking_bon_arbitre` | S3 | 1 référence · 2 décision · 3 motif |
+| `coworking_litige_commande` | S3 | 1 référence · 2 motif |
+| `coworking_intervention_a_arbitrer` | S3 | 1 référence · 2 objet |
+| `coworking_intervention_suite` | S3 | 1 référence · 2 décision |
+| `coworking_document_partage` | S3 | 1 titre · 2 nom du déposant |
+| `coworking_rappel_compte_rendu` | **S5** | 1 date · 2 heure de fermeture |
+| `coworking_dossier_en_attente` | **S5** | 1 référence · 2 durée d'attente |
 
 Les textes exacts sont dans `S3-HUB-WHATSAPP.md` §4 et dans le script.
 

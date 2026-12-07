@@ -76,9 +76,9 @@ export const TYPES: TypeEvenement[] = [
     previentLeServiceConcerne: true,
     canaux: ["whatsapp", "push"],
     whatsapp: {
-      modele: "poitiers_bon_a_valider",
+      modele: "coworking_bon_a_valider",
       parametres: (c) =>
-        construireParametresModele("poitiers_bon_a_valider", {
+        construireParametresModele("coworking_bon_a_valider", {
           reference: c.reference,
           acteurNom: c.acteurNom,
         }),
@@ -107,9 +107,9 @@ export const TYPES: TypeEvenement[] = [
     previentLeServiceConcerne: true,
     canaux: ["whatsapp", "push"],
     whatsapp: {
-      modele: "poitiers_bon_arbitre",
+      modele: "coworking_bon_arbitre",
       parametres: (c) =>
-        construireParametresModele("poitiers_bon_arbitre", {
+        construireParametresModele("coworking_bon_arbitre", {
           reference: c.reference,
           decision: "rejeté",
           motif: c.motif,
@@ -128,9 +128,9 @@ export const TYPES: TypeEvenement[] = [
     previentLeServiceConcerne: true,
     canaux: ["whatsapp", "push"],
     whatsapp: {
-      modele: "poitiers_litige_commande",
+      modele: "coworking_litige_commande",
       parametres: (c) =>
-        construireParametresModele("poitiers_litige_commande", {
+        construireParametresModele("coworking_litige_commande", {
           reference: c.reference,
           motif: c.motif,
         }),
@@ -161,9 +161,9 @@ export const TYPES: TypeEvenement[] = [
     portee: ["/interventions/toutes"],
     canaux: ["whatsapp", "push"],
     whatsapp: {
-      modele: "poitiers_intervention_a_arbitrer",
+      modele: "coworking_intervention_a_arbitrer",
       parametres: (c) =>
-        construireParametresModele("poitiers_intervention_a_arbitrer", {
+        construireParametresModele("coworking_intervention_a_arbitrer", {
           reference: c.reference,
           libelle: c.libelle,
         }),
@@ -182,9 +182,9 @@ export const TYPES: TypeEvenement[] = [
     portee: ["/interventions/toutes"],
     canaux: ["whatsapp", "push"],
     whatsapp: {
-      modele: "poitiers_intervention_suite",
+      modele: "coworking_intervention_suite",
       parametres: (c) =>
-        construireParametresModele("poitiers_intervention_suite", {
+        construireParametresModele("coworking_intervention_suite", {
           reference: c.reference,
           decision: c.motif ? `traitée (${c.motif})` : "traitée",
         }),
@@ -246,9 +246,9 @@ export const TYPES: TypeEvenement[] = [
     previentLeProprietaire: false,
     canaux: ["whatsapp", "push"],
     whatsapp: {
-      modele: "poitiers_document_partage",
+      modele: "coworking_document_partage",
       parametres: (c) =>
-        construireParametresModele("poitiers_document_partage", {
+        construireParametresModele("coworking_document_partage", {
           libelle: c.libelle,
           acteurNom: c.acteurNom,
         }),
@@ -316,9 +316,9 @@ export const TYPES: TypeEvenement[] = [
     previentLeProprietaire: true,
     canaux: ["whatsapp", "push"],
     whatsapp: {
-      modele: "poitiers_rappel_compte_rendu",
+      modele: "coworking_rappel_compte_rendu",
       parametres: (c) =>
-        construireParametresModele("poitiers_rappel_compte_rendu", {
+        construireParametresModele("coworking_rappel_compte_rendu", {
           date: c.libelle,
           heure: c.extrait,
         }),
@@ -357,9 +357,9 @@ export const TYPES: TypeEvenement[] = [
     previentLeProprietaire: false,
     canaux: ["whatsapp", "push"],
     whatsapp: {
-      modele: "poitiers_dossier_en_attente",
+      modele: "coworking_dossier_en_attente",
       parametres: (c) =>
-        construireParametresModele("poitiers_dossier_en_attente", {
+        construireParametresModele("coworking_dossier_en_attente", {
           reference: c.reference,
           duree: c.extrait,
         }),

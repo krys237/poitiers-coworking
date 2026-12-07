@@ -3,8 +3,8 @@
 > **Dépend de** : S1 livré. Tire profit de S3 et S4 s'ils sont livrés (un rappel sort par les
 > canaux comme toute notification), mais **fonctionne sans eux**.
 > **Modifie le schéma** : oui, une table ajoutée (`rappelsEmis`).
-> **Dépendance externe** : les deux modèles WhatsApp `poitiers_rappel_compte_rendu` et
-> `poitiers_dossier_en_attente` doivent être approuvés — voir `S3-HUB-WHATSAPP.md` §4.
+> **Dépendance externe** : les deux modèles WhatsApp `coworking_rappel_compte_rendu` et
+> `coworking_dossier_en_attente` doivent être approuvés — voir `S3-HUB-WHATSAPP.md` §4.
 
 ---
 
