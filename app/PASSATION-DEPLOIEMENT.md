@@ -520,11 +520,27 @@ Il ne manquait que des accès. État au 02/12 :
 
 | | Recette (`coordinated-clam-865`) | Production (`focused-chipmunk-580`) |
 |---|---|---|
-| 6 × `VITE_FIREBASE_*` (Vercel) | ✅ posées, portée Production | ❌ à poser |
-| `FIREBASE_SERVICE_ACCOUNT` (Convex) | ✅ posé | ❌ à poser |
+| 6 × `VITE_FIREBASE_*` (Vercel) | ✅ posées, portée Production | ✅ posées le 02/12 |
+| `FIREBASE_SERVICE_ACCOUNT` (Convex) | ✅ posé | ✅ posé le 02/12 |
 | `NOTIFICATION_HUB_API_KEY` | **jamais** — décision : recette en simulation | ❌ bloqué, voir § 8 |
 | `ULTRAMSG_*` | absentes | ✅ présentes |
 | `RESEND_API_KEY` | absente | ✅ présente |
+
+**Le push est prouvé de bout en bout** : essai du 02/12 sur la recette, deux appareils (Safari
+sur iOS installé en PWA, Edge sur Windows), **deux envois `accepte` par Firebase, zéro erreur**,
+reçus sur les deux écrans. Le canal WhatsApp du même essai est resté `simule`, faute de clé —
+comportement attendu.
+
+⚠️ **Les quatre interrupteurs restent FERMÉS en production au moment d'écrire ces lignes.** Le
+code et les clés y sont, mais rien ne part : `modeCanal` exige la clé **et** l'interrupteur. Ils
+se basculent à l'écran, jamais depuis la console (§ ci-dessous).
+
+⚠️ **Le compte de service a dû être récupéré depuis la recette** pour être posé en production :
+le fichier téléchargé avait été supprimé entre-temps, sur mon propre conseil — j'avais écrit
+« tout est posé » alors que seule la recette l'était. `npx convex env get FIREBASE_SERVICE_ACCOUNT
+--deployment coworking-recette:prod` capturé dans une variable shell, validé par son `project_id`
+et son `client_email`, jamais affiché. **Leçon : ne pas inviter à supprimer une source de secret
+avant que TOUS ses destinataires soient servis.**
 
 Projet Firebase : **`coworking-test-b07fc`**. ⚠️ Son nom porte « test ». Les jetons d'appareil
 sont **propres à un projet Firebase** : si un projet définitif devait le remplacer, tous les
