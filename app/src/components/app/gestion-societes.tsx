@@ -12,12 +12,16 @@
 import * as React from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
+import { MODULES, type Categorie } from "../../../convex/rbac";
+import { entiteConfiguree, MODULES_INCOMPRESSIBLES } from "../../../convex/lib/modulesEntite";
 import { toast } from "sonner";
-import { Building2, PlusIcon } from "lucide-react";
+import { Building2, ListChecksIcon, LockIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { messageErreur } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Champ } from "@/components/app/champs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -32,6 +36,8 @@ type Entite = {
   raisonSociale?: string; adresse?: string; telephone?: string;
   niu?: string; numeroCnps?: string; registreCommerce?: string;
   dirigeant?: string; emailExpediteur?: string;
+  /** `undefined` = non configurée (tous les modules) ; `[]` = configurée à vide (aucun). */
+  modulesActifs?: string[];
 };
 
 const VIERGE = {
@@ -171,6 +177,7 @@ export function GestionSocietes() {
               <TableHead>Nom</TableHead>
               <TableHead>Code</TableHead>
               <TableHead>Identité juridique</TableHead>
+              <TableHead>Modules</TableHead>
               <TableHead>Active</TableHead>
             </TableRow>
           </TableHeader>
@@ -191,6 +198,9 @@ export function GestionSocietes() {
                       : <span className="text-ocre-fonce">à renseigner : {manque.join(", ")}</span>}
                   </TableCell>
                   <TableCell>
+                    <BoutonModules entite={e} />
+                  </TableCell>
+                  <TableCell>
                     <Switch
                       checked={e.actif}
                       onCheckedChange={() => void basculerActif(e)}
@@ -209,6 +219,174 @@ export function GestionSocietes() {
         ses données restent en base et redeviennent visibles à la réactivation. Seul le super
         administrateur continue de la voir, pour pouvoir la rouvrir.
       </p>
+    </div>
+  );
+}
+
+// --- Modules ouverts sur une société ------------------------------------------------------
+//
+// Besoin du propriétaire, 07/12/2026 : passer de POITIERS (structure sanitaire) à EDR-TIM ou à
+// la pharmacie LILAS ne doit pas imposer les mêmes écrans — mais rien n'est codé en dur : c'est
+// la direction qui coche, ici, ce dont chaque société a besoin. La liste des cases et leurs
+// libellés viennent de `rbac.MODULES`, jamais recopiés à la main.
+//
+// Deux états à ne jamais confondre à l'écran (voir `convex/lib/modulesEntite.ts`) :
+//  - NON CONFIGURÉE (`modulesActifs` absent) : les sociétés d'avant ce champ (POITIERS, EDR-TIM)
+//    — tous les écrans restent ouverts, pour ne rien éteindre d'un coup.
+//  - CONFIGURÉE À VIDE (`modulesActifs: []`) : une société neuve, qui attend qu'on coche.
+
+/** Regroupées comme le menu latéral les présente (Exploitation / Paie / Finances / Direction). */
+const CATEGORIES_MODULES = Array.from(new Set(MODULES.map((m) => m.categorie))) as Categorie[];
+const EST_INCOMPRESSIBLE = (cle: string) => (MODULES_INCOMPRESSIBLES as readonly string[]).includes(cle);
+
+/** Les cases d'une catégorie. Le tableau de bord (« / ») n'est pas une ligne de `rbac.MODULES` —
+ *  ce n'est pas une case de la matrice des droits, elle est ouverte à tout membre autorisé — mais
+ *  c'est l'un des deux incompressibles, et le menu la range dans « Exploitation ». */
+function casesDe(cat: Categorie): { cle: string; libelle: string; description?: string }[] {
+  const base = MODULES.filter((m) => m.categorie === cat).map((m) => ({
+    cle: m.cle,
+    libelle: m.libelle,
+    description: [m.voir, m.faire].filter(Boolean).join(" · ") || undefined,
+  }));
+  if (cat === "Exploitation") {
+    return [{ cle: "/", libelle: "Tableau de bord", description: "Écran d'entrée, ouvert à tout membre autorisé" }, ...base];
+  }
+  return base;
+}
+
+function statutModules(modulesActifs: Entite["modulesActifs"]): { texte: string; classe: string } {
+  if (!entiteConfiguree(modulesActifs)) {
+    return { texte: "Non configurée : tous les écrans sont ouverts", classe: "text-ocre-fonce" };
+  }
+  if (modulesActifs!.length === 0) {
+    return { texte: "Configurée à vide : aucun écran ouvert", classe: "text-carmin" };
+  }
+  return { texte: `Configurée : ${modulesActifs!.length} module(s) actif(s)`, classe: "text-encre-douce" };
+}
+
+function CaseModule({ cle, libelle, description, checked, verrou, onToggle }: {
+  cle: string; libelle: string; description?: string; checked: boolean; verrou: boolean; onToggle: () => void;
+}) {
+  return (
+    <label
+      className={cn(
+        "flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs transition-colors",
+        checked ? "border-ocean-ciel bg-ocean-brume/40" : "border-filet bg-papier",
+        verrou ? "cursor-default" : "cursor-pointer",
+      )}
+    >
+      <Checkbox checked={checked} disabled={verrou} onCheckedChange={onToggle} className="mt-0.5" aria-label={libelle} />
+      <span className="min-w-0">
+        <span className="flex items-center gap-1.5 font-semibold">
+          {libelle}
+          {verrou && <LockIcon className="h-3 w-3 shrink-0 text-encre-pale" aria-hidden="true" />}
+        </span>
+        {description && <span className="block text-2xs text-encre-pale">{description}</span>}
+        {verrou && (
+          <span className="block text-2xs text-ocean-profond">
+            {cle === "/"
+              ? "Toujours ouvert : c'est l'écran d'entrée."
+              : "Toujours ouvert : sans lui, plus aucun écran pour configurer la société."}
+          </span>
+        )}
+      </span>
+    </label>
+  );
+}
+
+function DialogModules({ entite, open, onOpenChange }: { entite: Entite; open: boolean; onOpenChange: (ouvert: boolean) => void }) {
+  const enregistrerModules = useMutation(api.entites.enregistrerModules);
+  const configuree = entiteConfiguree(entite.modulesActifs);
+  // Non configurée : on part de TOUT (l'état effectif actuel), pas d'une liste vide — cocher
+  // « Enregistrer » sans rien toucher ne doit pas soudain éteindre vingt écrans à la société.
+  const initial = React.useMemo(
+    () => new Set(configuree ? entite.modulesActifs! : MODULES.map((m) => m.cle).concat("/")),
+    [configuree, entite.modulesActifs],
+  );
+  const [choix, setChoix] = React.useState<Set<string>>(initial);
+  React.useEffect(() => { if (open) setChoix(new Set(initial)); }, [open, initial]);
+  const [enCours, setEnCours] = React.useState(false);
+
+  const toggle = (cle: string) => {
+    if (EST_INCOMPRESSIBLE(cle)) return;
+    setChoix((s) => {
+      const n = new Set(s);
+      n.has(cle) ? n.delete(cle) : n.add(cle);
+      return n;
+    });
+  };
+
+  const modifs = choix.size !== initial.size || [...choix].some((c) => !initial.has(c));
+  const statut = statutModules(entite.modulesActifs);
+
+  const enregistrer = async () => {
+    setEnCours(true);
+    try {
+      await enregistrerModules({ entiteId: entite.entiteId as any, modules: [...choix] });
+      toast.success(`Modules de « ${entite.nom} » enregistrés`, {
+        description: `${choix.size} module(s) actif(s)`,
+      });
+      onOpenChange(false);
+    } catch (err) {
+      toast.error("Enregistrement refusé", { description: messageErreur(err) });
+    } finally { setEnCours(false); }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Modules de « {entite.nom} »</DialogTitle>
+          <DialogDescription>
+            <span className={statut.classe}>{statut.texte}</span>
+            {" — "}cochez ce dont cette société a besoin. Fermer un module le retire du menu et
+            de ses écrans pour tout le monde, quel que soit son rôle ; ouvrir un module ne donne
+            aucun droit par lui-même.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="mt-3 space-y-4">
+          {CATEGORIES_MODULES.map((cat) => (
+            <div key={cat} className="space-y-1.5">
+              <div className="px-0.5 text-2xs font-semibold uppercase tracking-wide text-ocean-nuit">{cat}</div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {casesDe(cat).map((m) => (
+                  <CaseModule
+                    key={m.cle}
+                    cle={m.cle}
+                    libelle={m.libelle}
+                    description={m.description}
+                    checked={EST_INCOMPRESSIBLE(m.cle) || choix.has(m.cle)}
+                    verrou={EST_INCOMPRESSIBLE(m.cle)}
+                    onToggle={() => toggle(m.cle)}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <DialogFooter className="mt-5">
+          <Button type="button" variant="outline" size="sm" disabled={enCours || !modifs} onClick={() => setChoix(new Set(initial))}>
+            <RotateCcwIcon /> Annuler les changements
+          </Button>
+          <Button type="button" size="sm" disabled={enCours || !modifs} onClick={() => void enregistrer()}>
+            {enCours ? "Enregistrement…" : "Enregistrer"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function BoutonModules({ entite }: { entite: Entite }) {
+  const [ouvert, setOuvert] = React.useState(false);
+  const statut = statutModules(entite.modulesActifs);
+  return (
+    <div>
+      <Button type="button" variant="outline" size="sm" onClick={() => setOuvert(true)}>
+        <ListChecksIcon /> Modules
+      </Button>
+      <p className={cn("mt-1 text-2xs", statut.classe)}>{statut.texte}</p>
+      <DialogModules entite={entite} open={ouvert} onOpenChange={setOuvert} />
     </div>
   );
 }

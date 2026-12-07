@@ -10,7 +10,7 @@
 import * as React from "react";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
-import { DownloadIcon, PencilIcon, PlusIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import { Building2Icon, DownloadIcon, PencilIcon, PlusIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useEntite } from "@/app/EntiteActive";
@@ -32,6 +32,7 @@ import { SelecteurPeriode } from "@/components/app/selecteur-periode";
 import { useVerrouSaisie } from "@/components/app/verrou-saisie";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Flag } from "@/components/ui/flag";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -98,6 +99,25 @@ export function PrimesMedecins() {
       setImportEnCours(null);
     } catch (e) { toast.error("Import refusé", { description: messageErreur(e) }); }
   };
+
+  if (primes?.nonConfigure) {
+    const nomAffiche = primes.entiteNom ?? "cette société";
+    return (
+      <div className="space-y-4">
+        <Card className="border-amber-300/80 bg-amber-50/60">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base text-amber-950">
+              <Building2Icon className="h-5 w-5 text-amber-700" />
+              Primes médecins — {nomAffiche}
+            </CardTitle>
+            <CardDescription className="text-amber-900">
+              Les primes médecins ne sont pas configurées pour <strong>{nomAffiche}</strong>. Ces catégories dépendent du métier de la société — à activer dans Paramètres → Sociétés.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

@@ -65,6 +65,8 @@ test_job:
     - npm run test:perimetre
     # Finances : clôture et brouillon de saisie
     - npm run test:cloture
+    - npm run test:modules
+    - npm run test:scopeEntite
     - npm run test:document
     - npm run test:brouillon
     # Outils et formats

@@ -14,11 +14,12 @@ import { v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser, requireLevel, requireDroit } from "./lib/authz";
 import { journaliser } from "./lib/journal";
-import { NIVEAU, type Role } from "./rbac";
+import { NIVEAU, MODULES, type Role } from "./rbac";
 import {
   entitesAccessibles, roleDansEntite, peutAccorderRole,
   type AccesEntite, type EntiteBrute, type MembrePerimetre,
 } from "./lib/perimetre";
+import { normaliserModules, MODULES_INCOMPRESSIBLES } from "./lib/modulesEntite";
 
 /** Niveau requis pour administrer les entités et distribuer les accès. */
 const NIVEAU_ADMIN_ENTITES = 7;
@@ -70,6 +71,10 @@ export const mesEntites = query({
         entiteId: e.entiteId, nom: doc.nom, code: doc.code,
         principale: String(me.entitePrincipaleId ?? "") === e.entiteId,
         role: roleDansEntite(membreBrut(me), acces.map(accesBrut), entites.map(brute), e.entiteId) ?? me.role,
+        // Modules ouverts sur CETTE société — `undefined` = non configurée, donc tout
+        // (voir `lib/modulesEntite.ts`). Sert au contexte `EntiteActive` à croiser avec
+        // les droits côté écran (menu, garde de route) ; le serveur revérifie de toute façon.
+        modulesActifs: doc.modulesActifs,
       };
     });
   },
@@ -88,6 +93,9 @@ export const liste = query({
         raisonSociale: e.raisonSociale, adresse: e.adresse, telephone: e.telephone,
         niu: e.niu, numeroCnps: e.numeroCnps, registreCommerce: e.registreCommerce,
         dirigeant: e.dirigeant, emailExpediteur: e.emailExpediteur,
+        // `undefined` = non configurée (tous les modules, voir `lib/modulesEntite.ts`) ;
+        // c'est l'écran « Sociétés » qui doit distinguer ce cas de la liste vide.
+        modulesActifs: e.modulesActifs,
       }));
   },
 });
@@ -114,6 +122,12 @@ export const creer = mutation({
     const id = await ctx.db.insert("entites", {
       ...a, nom, code, actif: true,
       ordre: toutes.reduce((m, e) => Math.max(m, e.ordre), 0) + 1,
+      // Décision du propriétaire du 07/12/2026 : « aucun [module] par défaut, à cocher
+      // ensuite. » Une liste VIDE annonce que la société attend sa configuration, à la
+      // différence des sociétés d'avant ce champ, où `modulesActifs` reste ABSENT (tout
+      // ouvert) — voir `lib/modulesEntite.ts`. Ne JAMAIS poser cette ligne sur une société
+      // déjà existante : ce serait fermer tous ses écrans d'un coup.
+      modulesActifs: [],
     });
     await journaliser(ctx, {
       auteurId: me._id, auteurNom: me.nom ?? me.email, action: "parametres_modification",
@@ -144,6 +158,41 @@ export const modifier = mutation({
     await journaliser(ctx, {
       auteurId: me._id, auteurNom: me.nom ?? me.email, action: "parametres_modification",
       cible: `entite ${e.code}`, detail: `société modifiée : ${Object.keys(propre).join(", ") || "rien"}`,
+    });
+  },
+});
+
+// Les clés acceptées dans `modulesActifs` : celles de `rbac.MODULES`, plus les incompressibles
+// qui n'y figurent pas toutes (« / », le tableau de bord, n'est pas une case de la matrice des
+// droits — elle est ouverte à tout membre autorisé, voir `rbac.droitsEffectifs`). Une clé hors de
+// cet ensemble serait une faute de frappe ou une invention indétectable autrement : on la refuse.
+const CLES_MODULES_VALIDES = new Set<string>([...MODULES.map((m) => m.cle), ...MODULES_INCOMPRESSIBLES]);
+
+/**
+ * Pose les modules ouverts sur une société — l'écran « Sociétés » coche les cases, ceci les
+ * enregistre. Garde : DG et super administrateur uniquement (décision du propriétaire du
+ * 07/12/2026), la même que `creer` / `modifier` : c'est une bascule de configuration, pas une
+ * opération métier courante.
+ */
+export const enregistrerModules = mutation({
+  args: { entiteId: v.id("entites"), modules: v.array(v.string()) },
+  handler: async (ctx, { entiteId, modules }) => {
+    const me = await requireLevel(ctx, NIVEAU_ADMIN_ENTITES);
+    const e = await ctx.db.get(entiteId);
+    if (!e) throw new Error("Société introuvable.");
+    const inconnu = modules.find((m) => !CLES_MODULES_VALIDES.has(m));
+    if (inconnu) throw new Error(`Module inconnu : « ${inconnu} ».`);
+    // Les incompressibles ne peuvent pas être fermés, sinon la société devient une impasse :
+    // plus aucun écran pour la configurer (voir `lib/modulesEntite.ts`).
+    const normalises = normaliserModules(modules);
+    await ctx.db.patch(entiteId, { modulesActifs: normalises });
+    const avant = e.modulesActifs === undefined
+      ? "(non configurée — tous les modules)"
+      : `[${e.modulesActifs.join(", ") || "aucun"}]`;
+    await journaliser(ctx, {
+      auteurId: me._id, auteurNom: me.nom ?? me.email, action: "parametres_modification",
+      cible: `entite ${e.code}`,
+      detail: `modules de « ${e.nom} » : ${avant} → [${normalises.join(", ")}]`,
     });
   },
 });

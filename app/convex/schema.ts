@@ -69,6 +69,21 @@ export default defineSchema({
     /** Expéditeur du courrier de paie : chaque société écrit sous son propre nom. */
     emailExpediteur: v.optional(v.string()),
     logoId: v.optional(v.id("_storage")),
+    /**
+     * Les modules ouverts sur cette société — voir `lib/modulesEntite.ts` pour les deux règles.
+     *
+     * **ABSENT = toutes les sociétés d'avant ce champ continuent comme avant.** Sans cette
+     * tolérance, poser ce champ éteindrait POITIERS (93 fiches, 51 journées) derrière un menu
+     * vide. Une liste absente n'est pas une liste vide.
+     *
+     * **VIDE = aucun module** : l'état d'une société qui vient d'être créée, par décision du
+     * propriétaire du 07/12/2026. Elle annonce alors qu'elle attend sa configuration au lieu de
+     * présenter les écrans d'un autre métier.
+     *
+     * Rien n'est codé en dur, et c'est la contrainte explicite du propriétaire : il n'existe
+     * aucun profil par métier dans le code. La direction coche ce dont chaque société a besoin.
+     */
+    modulesActifs: v.optional(v.array(v.string())),
   })
     .index("by_code", ["code"])
     .index("by_actif_ordre", ["actif", "ordre"]),

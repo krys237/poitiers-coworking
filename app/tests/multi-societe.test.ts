@@ -76,15 +76,33 @@ test("changement d'année et trous après suppression : jamais de collision ni d
   assert.equal(prochaineReference(refs, "CMD", 2027), "CMD-2027-001");
 });
 
-console.log("\n— Lot 8 : garde du grand livre financier (POITIERS uniquement)");
+console.log("\n— Lot 8 (révisé 07/12/2026) : garde du grand livre financier, par configuration — plus par code en dur");
 
-test("seul le code poitiers est reconnu comme grand livre configuré", () => {
-  assert.equal(estGrandLivreConfigure("poitiers"), true);
-  assert.equal(estGrandLivreConfigure("POITIERS"), true);
-  assert.equal(estGrandLivreConfigure("edr-tim"), false);
-  assert.equal(estGrandLivreConfigure("les-lilas"), false);
-  assert.equal(estGrandLivreConfigure(""), false);
+// `estGrandLivreConfigure` ne compare plus un code de société codé en dur : elle délègue à la
+// configuration réelle de la société (`entites.modulesActifs`), comme `convex/lib/scopeEntite.ts`
+// le documente. Voir `tests/scopeEntite.test.ts` pour la couverture complète de cette règle —
+// ici on vérifie seulement que le grand livre suit bien la clé de module `/financier`.
+test("société non configurée (modulesActifs absent) : le grand livre est servi — POITIERS et EDR-TIM ne régressent pas", () => {
+  // Le garde-fou restauré le 07/12/2026 : sans liste, la décision d'AVANT s'applique telle quelle.
+  // Si ces quatre assertions tombent, c'est qu'on a redonné le grand livre de POITIERS à une
+  // autre société — relire le commentaire de `estGrandLivreConfigure`.
+  assert.equal(estGrandLivreConfigure(undefined, "poitiers"), true);
+  assert.equal(estGrandLivreConfigure(undefined, "POITIERS"), true);
+  assert.equal(estGrandLivreConfigure(undefined, "edr-tim"), false);
+  assert.equal(estGrandLivreConfigure(undefined, "les-lilas"), false);
   assert.equal(estGrandLivreConfigure(undefined), false);
+  // Et dès qu'une liste existe, c'est elle qui décide — le code de la société n'entre plus en jeu.
+  assert.equal(estGrandLivreConfigure([], "poitiers"), false);
+  assert.equal(estGrandLivreConfigure(["/financier"], "edr-tim"), true);
+});
+
+test("liste vide : aucun module ouvert, donc le grand livre est refusé poliment", () => {
+  assert.equal(estGrandLivreConfigure([]), false);
+});
+
+test("le grand livre suit sa propre clé de module, pas une autre", () => {
+  assert.equal(estGrandLivreConfigure(["/financier"]), true);
+  assert.equal(estGrandLivreConfigure(["/caisse", "/audit"]), false);
 });
 
 console.log(`\nmulti-société v2 : ${passes} contrôles OK, 0 échec(s)`);

@@ -1,15 +1,37 @@
 // Caisse du mois : intervalles de recettes (11 postes), total espèces et chiffre d'affaires calculés.
 // Module séparé des Primes médecins depuis le 09/10/2026 : les deux écrans relèvent de personnes
 // différentes, donc de droits différents (`/caisse` et `/primes-medecins`).
-import { query, mutation } from "./_generated/server";
+import { query, mutation, QueryCtx, MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
+import { Id } from "./_generated/dataModel";
 import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
 import { controlerVerrou, etatVerrou, moisPrecedents } from "./lib/verrouSaisie";
 import { totalEspeces, chiffreAffaires, totauxCaisse } from "./lib/stats";
+import { moduleConfigurePourEntite } from "./lib/scopeEntite";
 import { internal } from "./_generated/api";
 import { lireReglages } from "./parametres";
 
 const DEVERROUILLAGE = "/caisse/deverrouillage";
+const MODULE = "/caisse";
+type Ctx = QueryCtx | MutationCtx;
+
+// Caisse du mois : onze postes nommés d'après les guichets de la Polyclinique — propres au
+// métier sanitaire de POITIERS. Toute société où ce module n'est pas ouvert reçoit un refus
+// poli (retour vide + drapeau explicite), exactement comme `verifierGrandLivre` de
+// `financier.ts` — jamais une exception sur une simple lecture.
+async function verifierModuleCaisse(ctx: Ctx, entiteId: Id<"entites"> | undefined) {
+  if (!entiteId) return { configure: true as const, entiteNom: undefined as string | undefined };
+  const entite = await ctx.db.get(entiteId);
+  if (entite && moduleConfigurePourEntite(entite.modulesActifs, MODULE)) return { configure: true as const, entiteNom: entite.nom };
+  return { configure: false as const, entiteNom: entite?.nom ?? "cette société" };
+}
+
+// Les ÉCRITURES, elles, refusent franchement : écrire dans un module fermé pour la société ne
+// doit pas être possible, et une exception est le bon outil là où une saisie est en jeu.
+async function exigerModuleCaisse(ctx: Ctx, entiteId: Id<"entites"> | undefined) {
+  const mod = await verifierModuleCaisse(ctx, entiteId);
+  if (!mod.configure) throw new Error(`La Caisse du mois n'est pas configurée pour « ${mod.entiteNom} ». Activez-la dans Paramètres → Sociétés avant de saisir.`);
+}
 
 const CHAMPS = {
   dateDebut: v.string(), dateFin: v.string(), horaires: v.optional(v.string()),
@@ -22,6 +44,14 @@ export const liste = query({
   handler: async (ctx, { entiteId, periode }) => {
     const me = await requireDroit(ctx, "/caisse");
     await requireEntiteSiFournie(ctx, entiteId);
+    const mod = await verifierModuleCaisse(ctx, entiteId);
+    if (!mod.configure) {
+      return {
+        nonConfigure: true as const, entiteNom: mod.entiteNom,
+        periode, lignes: [] as any[], totaux: totauxCaisse([]),
+        ...(await etatVerrou(ctx, me, DEVERROUILLAGE)),
+      };
+    }
     const lignes = (
       entiteId
         ? await ctx.db.query("statsCaisse").withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteId).eq("periode", periode)).collect()
@@ -29,7 +59,7 @@ export const liste = query({
     )
       .sort((a, b) => a.dateDebut.localeCompare(b.dateDebut))
       .map((l) => ({ ...l, totalEspeces: totalEspeces(l), chiffreAffaires: chiffreAffaires(l) }));
-    return { periode, lignes, totaux: totauxCaisse(lignes), ...(await etatVerrou(ctx, me, DEVERROUILLAGE)) };
+    return { nonConfigure: false as const, entiteNom: mod.entiteNom, periode, lignes, totaux: totauxCaisse(lignes), ...(await etatVerrou(ctx, me, DEVERROUILLAGE)) };
   },
 });
 
@@ -38,6 +68,7 @@ export const enregistrerLigne = mutation({
   handler: async (ctx, { ligneId, ...l }) => {
     const me = await requireDroit(ctx, "/caisse", "faire");
     await requireEntiteSiFournie(ctx, l.entiteId);
+    await exigerModuleCaisse(ctx, l.entiteId);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(l.dateDebut) || !/^\d{4}-\d{2}-\d{2}$/.test(l.dateFin)) throw new Error("Dates au format AAAA-MM-JJ.");
     if (l.dateFin < l.dateDebut) throw new Error("La date de fin précède la date de début.");
     if (ligneId) {
@@ -66,6 +97,7 @@ export const supprimerLigne = mutation({
     const me = await requireDroit(ctx, "/caisse", "faire");
     const l = await ctx.db.get(ligneId);
     if (!l) return;
+    await exigerModuleCaisse(ctx, l.entiteId);
     await controlerVerrou(ctx, me, l, DEVERROUILLAGE, `caisse du ${l.dateDebut} au ${l.dateFin} (suppression)`);
     await ctx.db.delete(ligneId);
   },
@@ -76,6 +108,7 @@ export const importer = mutation({
   handler: async (ctx, { entiteId, periode, lignes }) => {
     await requireDroit(ctx, "/caisse", "faire");
     await requireEntiteSiFournie(ctx, entiteId);
+    await exigerModuleCaisse(ctx, entiteId);
     for (const l of lignes) await ctx.db.insert("statsCaisse", { entiteId, periode, ...l });
     return { importees: lignes.length };
   },
@@ -87,6 +120,8 @@ export const graphe = query({
   handler: async (ctx, { entiteId, periode }) => {
     await requireDroit(ctx, "/caisse");
     await requireEntiteSiFournie(ctx, entiteId);
+    const mod = await verifierModuleCaisse(ctx, entiteId);
+    if (!mod.configure) return { nonConfigure: true as const, entiteNom: mod.entiteNom, caParMois: [] as any[] };
     const caParMois = [];
     for (const p of moisPrecedents(periode, 6)) {
       const lignes = entiteId
@@ -94,7 +129,7 @@ export const graphe = query({
         : await ctx.db.query("statsCaisse").withIndex("by_periode", (q) => q.eq("periode", p)).collect();
       caParMois.push({ periode: p, chiffreAffaires: lignes.reduce((t, l) => t + chiffreAffaires(l), 0), totalEspeces: lignes.reduce((t, l) => t + totalEspeces(l), 0) });
     }
-    return { caParMois };
+    return { nonConfigure: false as const, entiteNom: mod.entiteNom, caParMois };
   },
 });
 
@@ -104,9 +139,11 @@ export const kpi = query({
   handler: async (ctx, { entiteId, periode }) => {
     await requireDroit(ctx, "/caisse");
     await requireEntiteSiFournie(ctx, entiteId);
+    const mod = await verifierModuleCaisse(ctx, entiteId);
+    if (!mod.configure) return { nonConfigure: true as const, entiteNom: mod.entiteNom, periode, chiffreAffaires: 0, nbLignes: 0 };
     const lignes = entiteId
       ? await ctx.db.query("statsCaisse").withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteId).eq("periode", periode)).collect()
       : await ctx.db.query("statsCaisse").withIndex("by_periode", (q) => q.eq("periode", periode)).collect();
-    return { periode, chiffreAffaires: lignes.reduce((t, l) => t + chiffreAffaires(l), 0), nbLignes: lignes.length };
+    return { nonConfigure: false as const, entiteNom: mod.entiteNom, periode, chiffreAffaires: lignes.reduce((t, l) => t + chiffreAffaires(l), 0), nbLignes: lignes.length };
   },
 });

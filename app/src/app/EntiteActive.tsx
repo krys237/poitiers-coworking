@@ -20,6 +20,12 @@ export type EntiteVue = {
   code: string;
   principale: boolean;
   role: string;
+  /**
+   * Les modules ouverts sur CETTE société. `undefined` = non configurée, donc tout ouvert ;
+   * liste VIDE = aucun module. Voir `convex/lib/modulesEntite.ts` pour les deux règles — ne
+   * jamais les réinterpréter ici.
+   */
+  modulesActifs?: string[];
 };
 
 export type ContexteEntite = {
@@ -27,6 +33,12 @@ export type ContexteEntite = {
   entiteId: string | undefined;
   /** Nom affiché de l'entité active, ou `undefined` tant que la liste n'est pas chargée. */
   nom: string | undefined;
+  /**
+   * Les modules ouverts sur l'entité active — passer tel quel à `moduleOuvertSurEntite` /
+   * `droitsDansEntite` (`convex/lib/modulesEntite.ts`), jamais réinterprété ici : `undefined`
+   * veut dire « tout », pas « aucun ».
+   */
+  modulesActifs: string[] | undefined;
   /** Bascule sur une entité du périmètre (ignoré si hors liste). */
   basculer: (id: string) => void;
   /** Entités accessibles, déjà filtrées et ordonnées par le serveur (principale en tête). */
@@ -36,6 +48,7 @@ export type ContexteEntite = {
 const EntiteContext = createContext<ContexteEntite>({
   entiteId: undefined,
   nom: undefined,
+  modulesActifs: undefined,
   basculer: () => {},
   entites: [],
 });
@@ -95,10 +108,11 @@ export function FournisseurEntite({ children }: { children: ReactNode }) {
     () => ({
       entiteId: active?.entiteId,
       nom: active?.nom,
+      modulesActifs: active?.modulesActifs,
       basculer,
       entites: chargees ?? [],
     }),
-    [active?.entiteId, active?.nom, basculer, chargees],
+    [active?.entiteId, active?.nom, active?.modulesActifs, basculer, chargees],
   );
 
   return <EntiteContext.Provider value={valeur}>{children}</EntiteContext.Provider>;

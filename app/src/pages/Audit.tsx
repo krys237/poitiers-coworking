@@ -16,7 +16,7 @@
 import * as React from "react";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
-import { CheckIcon, DownloadIcon, FileTextIcon, PencilIcon, PlusIcon, SearchIcon, ShieldAlertIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import { Building2Icon, CheckIcon, DownloadIcon, FileTextIcon, PencilIcon, PlusIcon, SearchIcon, ShieldAlertIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useEntite } from "@/app/EntiteActive";
@@ -35,6 +35,7 @@ import { BoutonPersistance, useSaisiePersistante } from "@/components/app/saisie
 import { SelecteurLignes, useLignesVisibles } from "@/components/app/lignes-visibles";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Flag } from "@/components/ui/flag";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -125,6 +126,25 @@ export function Audit() {
       setImportCsv(null);
     } catch (e) { toast.error("Import refusé", { description: messageErreur(e) }); }
   };
+
+  if (resume?.nonConfigure) {
+    const nomAffiche = resume.entiteNom ?? "cette société";
+    return (
+      <div className="space-y-4">
+        <Card className="border-amber-300/80 bg-amber-50/60">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base text-amber-950">
+              <Building2Icon className="h-5 w-5 text-amber-700" />
+              Audit confidentiel — {nomAffiche}
+            </CardTitle>
+            <CardDescription className="text-amber-900">
+              L&apos;audit n&apos;est pas configuré pour <strong>{nomAffiche}</strong>. Ses catégories dépendent du métier de la société — à activer dans Paramètres → Sociétés.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
