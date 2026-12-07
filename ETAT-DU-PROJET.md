@@ -1,7 +1,21 @@
 # État du projet — POITIERS COWORKING
 
-**Arrêté le lundi 12 octobre 2026.** Dernier commit : `e0f0dfe` (09/10). `main` est **à jour avec `origin/main`**
-(tout est poussé), arbre de travail propre. Backend déployé sur le déploiement de dev `wonderful-shark-673`.
+**Arrêté le lundi 7 décembre 2026.** Dernier commit sur `clean` : `604783a`. `dev` et `clean` sont au même
+contenu, tout est poussé, arbre propre.
+
+> ⚠️ **Ne jamais travailler depuis `main`** : sa configuration ne déploie pas le backend et son code garde un repli
+> codé en dur vers un déploiement de *développement*. Le cycle est `dev` (recette) → `clean` (production), et lui
+> seul. Détail dans `app/PASSATION-DEPLOIEMENT.md`, piège n° 12.
+
+| | |
+|---|---|
+| **Production** | `poitiers-clean.vercel.app` ← branche `clean` ← Convex `focused-chipmunk-580` |
+| **Recette** | `poitiers-coworking.vercel.app` ← branche `dev` ← Convex `coordinated-clam-865` |
+| Tests | **41 suites**, toutes au vert et **toutes dans le CI** |
+
+**La plateforme est en service.** Relevé en production le 07/12 : **93 fiches employés**, **82 membres**,
+**51 journées** au grand livre (du 15/10 au 02/12), **2 appareils** enregistrés pour le push, **0 bulletin** et
+**aucun mois clôturé**.
 
 Ce document est **le point d'entrée pour reprendre le travail**. Il se lit avec `app/CLAUDE.md` (guide technique du
 dépôt) et `app/DECISIONS.md` (journal des décisions du propriétaire, à compléter à chaque arbitrage).
@@ -10,8 +24,8 @@ dépôt) et `app/DECISIONS.md` (journal des décisions du propriétaire, à comp
 
 ## 1. Où en est le projet
 
-**Achèvement estimé : 87 %.** Les fonctions demandées sont livrées ; ce qui reste est de la mise en conformité,
-de la recette et la bascule en production.
+**Achèvement estimé : 93 %.** La bascule en production a eu lieu — elle n'est plus un chantier mais un fait.
+Ce qui reste est de la mise en conformité, de la recette, et deux chantiers ouverts nommés ci-dessous.
 
 | Chantier | Avancement | Reste à faire |
 |---|---|---|
@@ -22,9 +36,52 @@ de la recette et la bascule en production.
 | Accès, rôles & sécurité | 95 % | **Masquage des actions selon les droits** (§4), politique de mot de passe |
 | Documents imprimables | 90 % | Validation papier du bulletin par le directeur |
 | Paramètres & réglages | 100 % | — |
-| Recette & qualité | 50 % | Résultats de la campagne à consolider, mise en conformité des écrans |
-| Mise en production | 40 % | Domaine propre, production Convex, sauvegardes, passation |
-| Pilotage & documentation | 90 % | Rapport d'octobre |
+| Recette & qualité | 70 % | Campagne à dérouler, mise en conformité des écrans, **les 4 validations RH jamais exercées** |
+| Mise en production | **95 %** | Faite. Reste : domaine propre, sauvegardes + exercice de restauration |
+| Notifications & rappels | **90 %** | Push livré et prouvé ; WhatsApp en attente de l'approbation Meta des 8 modèles |
+| Multi-société | **85 %** | **Deux entités en production depuis le 07/12** — voir l'alerte du § 1 bis |
+| Pilotage & documentation | 90 % | Rapports de novembre et décembre |
+
+## 1 bis. 🔴 Deux entités en production — la fenêtre de risque est OUVERTE
+
+Relevé le 07/12 : la production porte désormais **deux entités**, `poitiers` et `e-dr-tim`. Jusque-là il n'y en
+avait qu'une, et c'est ce qui rendait le chantier multi-société sans danger : le sélecteur ne s'affichait pas et
+personne ne pouvait être trompé.
+
+**Ce n'est plus vrai.** Le champ `entiteId` est encore **optionnel** au schéma, délibérément : chaque requête filtre
+quand une entité est fournie, et se comporte comme avant sinon. C'est ce qui a protégé l'existant pendant la
+migration — mais c'est aussi ce qui **masque les écrans qu'on a oublié de câbler**. Le défaut a déjà été payé deux
+fois : `planning.vueAnnuelle` était scopée côté serveur mais l'écran ne lui passait pas l'entité, et la frise a
+continué d'afficher les services de POITIERS sous EDR-TIM. Le typecheck ne peut pas voir ce genre d'oubli.
+
+**Constat du 07/12 sur `convex/documents.ts`** : `liste` et `deposer` sont scopées, mais **`obtenirUrl`,
+`apercuUrl`, `supprimer` et `destinatairesPossibles` ne vérifient pas l'entité**. Les trois premières exigent un
+identifiant de document, qu'on n'obtient normalement que par `liste` (scopée) — l'exposition est donc indirecte.
+`destinatairesPossibles`, en revanche, peut révéler les membres d'une autre entité.
+
+**À faire avant d'utiliser réellement la seconde entité** : une passe de vérification écran par écran, **avec de la
+donnée dans les deux entités**. Un correctif serveur n'est prouvé que vu à l'écran. Puis rendre `entiteId`
+obligatoire au schéma, ce qui transforme tout oubli en erreur de typage — c'est la dernière étape, et elle ne se
+fait qu'une fois tous les écrans câblés.
+
+---
+
+## 1 ter. Ce qui a été livré depuis le 12/10
+
+| Chantier | Quand | État |
+|---|---|---|
+| **RH, lots R0 → R11** | oct.–nov. | livré, en production. ⚠️ Les 4 validations de fond (chevauchement, double ancienneté, deux sociétés → deux bulletins, DIPE par société) **n'ont jamais tourné contre des données** |
+| **Import de l'effectif** | 19–24/11 | 93 fiches en production. Repris trois fois, chaque reprise révélant un défaut de la précédente |
+| **Notifications & rappels, S1 → S7** | nov. | livré. Cloche en direct, 6 rappels planifiés |
+| **Multi-société** | 26–27/11 | livré. Table `entites`, périmètre, sélecteur. Voir l'alerte du § 1 bis |
+| **Paie : SESAME et SOFINA sans retenues** | 27/11 | livré — ni cotisation ni impôt pour ces deux déclarants |
+| **Récap financier** | 02/12 | frais de retrait (OM, MOMO, bancaires), **solde ADVENS**, brouillon de saisie, retrait de Les Lilas et E DR TIM |
+| **Règle de clôture du grand livre** | 02/12 | corrigée — une journée clôturée n'est plus jamais réécrite (voir § 5) |
+| **Push Firebase** | 02–07/12 | livré et **prouvé de bout en bout** en recette puis en production |
+| **Hub WhatsApp** | 07/12 | clé posée en production, **8 modèles déposés**, en attente d'approbation Meta |
+| **Couverture CI** | 02–07/12 | de 22 à **41 suites** — plus aucune suite hors du pipeline |
+
+---
 
 > ⚠️ **La date de mise en service du 10 octobre est dépassée.** Elle n'a pas été tenue : la séance à la Polyclinique
 > (vérification des formules et des espaces administratifs) a ouvert une série de mises à jour qui passent avant la

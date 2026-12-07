@@ -83,8 +83,14 @@ cette clinique. Aucun autre exploitant n'a cette feuille.
 
 → **Pré-requis white label : rendre les blocs et les soldes paramétrables** (table `blocs`,
 `soldes`, avec leurs formules d'apport). C'est l'étape C du chantier multi-société, et c'est le plus
-gros morceau technique du white label. C'est aussi ce qui explique, aujourd'hui, les soldes LILAS et
-E DR TIM à zéro : des colonnes dont personne n'a jamais eu l'usage.
+gros morceau technique du white label.
+
+*Mise à jour du 02/12/2026* : les soldes **LILAS** et **E DR TIM**, à zéro depuis la création — des
+colonnes dont personne n'avait jamais eu l'usage — ont été **retirés**, après vérification qu'aucune
+écriture ne les avait jamais touchés en 48 journées. Cela ne règle pas le fond : les huit blocs
+restants sont toujours une constante de code calquée sur la feuille de la DAF de cette clinique, et
+le solde **ADVENS** ajouté le même jour en est un neuvième exemple. Chaque ajout creuse la dette
+décrite ici.
 
 ### 3.4 Les trois déclarants de paie
 
@@ -158,3 +164,5 @@ généralisé.
 |---|---|---|
 | 25/11/2026 | Ouverture de ce registre. Niveau client **différé** ; le chantier multi-société livre la dimension société et fonctionne sous les deux hypothèses d'isolation. | propriétaire |
 | 25/11/2026 | Les **déclarants de paie** (SESAME/SOFINA/SGC) restent inchangés et transversaux aux sociétés. Leur passage en base est un pré-requis *white label*, pas *multi-société*. | propriétaire |
+| 02/12/2026 | Les soldes **LILAS** et **E DR TIM** sont retirés du grand livre : jamais une écriture. `edrtim_finance` est **conservé**, il porte de la donnée. | propriétaire |
+| 07/12/2026 | Une **seconde entité** (`e-dr-tim`) est créée en production. La dimension société est donc en usage réel — mais la question du **niveau client** reste différée (§ 2). | propriétaire |
