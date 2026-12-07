@@ -1,6 +1,7 @@
 import { query, mutation, internalQuery, internalMutation, QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
-import { getCurrentUser, requireDroit, requireEntiteSiFournie, droitsDuMembre, lireConfidentiel } from "./lib/authz";
+import { getCurrentUser, requireDroit, requireEntite, requireEntiteSiFournie, droitsDuMembre, lireConfidentiel } from "./lib/authz";
+import { atteintEntite, type AccesEntite } from "./lib/perimetre";
 import { canView, canDownload, NIVEAU, LIBELLE, Role } from "./rbac";
 import { Doc, Id } from "./_generated/dataModel";
 import { notifier } from "./notifications";
@@ -14,6 +15,22 @@ const estNominatif = (d: DocAcces) => (d.destinataires?.length ?? 0) > 0;
 const estDestinataire = (d: DocAcces, moi: Id<"users">) => String(d.uploadedBy) === String(moi) || (d.destinataires ?? []).some((x) => String(x) === String(moi));
 const peutVoir = (d: DocAcces, me: Doc<"users">, conf: boolean) => (estNominatif(d) ? estDestinataire(d, me._id) : canView(me.role as Role, d, conf));
 const peutTelecharger = (d: DocAcces, me: Doc<"users">, conf: boolean) => (estNominatif(d) ? estDestinataire(d, me._id) : canDownload(me.role as Role, d, conf));
+
+/**
+ * Le périmètre d'un document est celui qu'il PORTE, jamais celui que le client annonce.
+ *
+ * Posé le 07/12/2026, quand une seconde entité est apparue en production. `liste` et `deposer`
+ * étaient cloisonnées, mais `obtenirUrl`, `apercuUrl` et `supprimer` recevaient un identifiant de
+ * document et ne regardaient que le NIVEAU du membre. L'exposition était indirecte — il faut
+ * connaître l'identifiant, normalement obtenu par `liste`, elle-même cloisonnée — mais un contrôle
+ * d'accès ne doit pas reposer sur la difficulté de devinner une clé.
+ *
+ * Un document sans `entiteId` (tout l'historique d'avant le chantier) reste accessible comme avant :
+ * la tolérance disparaîtra le jour où `entiteId` deviendra obligatoire au schéma.
+ */
+async function requirePerimetreDuDocument(ctx: QueryCtx | any, d: DocAcces) {
+  if (d.entiteId) await requireEntite(ctx, d.entiteId);
+}
 
 export const genererUploadUrl = mutation({
   args: {},
@@ -96,8 +113,10 @@ export const obtenirUrl = mutation({
   handler: async (ctx, { documentId, code }) => {
     const me = await requireDroit(ctx, "/documents");
     const d = await ctx.db.get(documentId);
+    if (!d) throw new Error("Document introuvable.");
+    await requirePerimetreDuDocument(ctx, d);
     const conf = await lireConfidentiel(ctx, me);
-    if (!d || !peutVoir(d, me, conf)) throw new Error("Document introuvable.");
+    if (!peutVoir(d, me, conf)) throw new Error("Document introuvable.");
     if (!peutTelecharger(d, me, conf)) throw new Error("Téléchargement réservé à un niveau supérieur.");
     if (d.codeAcces && d.codeAcces !== (code ?? "").trim()) throw new Error("Code d'accès incorrect.");
     const url = await ctx.storage.getUrl(d.fichierId);
@@ -113,7 +132,9 @@ export const apercuUrl = mutation({
   handler: async (ctx, { documentId, code }) => {
     const me = await requireDroit(ctx, "/documents");
     const d = await ctx.db.get(documentId);
-    if (!d || !peutVoir(d, me, await lireConfidentiel(ctx, me))) throw new Error("Document introuvable.");
+    if (!d) throw new Error("Document introuvable.");
+    await requirePerimetreDuDocument(ctx, d);
+    if (!peutVoir(d, me, await lireConfidentiel(ctx, me))) throw new Error("Document introuvable.");
     if (d.codeAcces && d.codeAcces !== (code ?? "").trim()) throw new Error("Code d'accès incorrect.");
     const url = await ctx.storage.getUrl(d.fichierId);
     if (!url) throw new Error("Fichier indisponible.");
@@ -127,6 +148,7 @@ export const supprimer = mutation({
     const me = await requireDroit(ctx, "/documents", "faire");
     const d = await ctx.db.get(documentId);
     if (!d) return;
+    await requirePerimetreDuDocument(ctx, d);
     if (d.uploadedBy !== me._id && NIVEAU[me.role as Role] < 7) throw new Error("Seul le déposant ou le DG peut supprimer.");
     await ctx.storage.delete(d.fichierId);
     await ctx.db.delete(documentId);
@@ -175,13 +197,43 @@ async function nomsDe(ctx: QueryCtx, ids: Id<"users">[]) {
 }
 
 // Destinataires possibles d'un dépôt : les membres actifs (nom et rôle, rien d'autre).
+// Les destinataires proposés sont bornés à la société fournie : sans ce filtre, l'écran de dépôt
+// révélait la LISTE DES MEMBRES d'une autre société — le plus direct des quatre trous relevés le
+// 07/12/2026. Sans société (écran pas encore câblé), comportement d'avant, comme partout ailleurs.
 export const destinatairesPossibles = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { entiteId: v.optional(v.id("entites")) },
+  handler: async (ctx, { entiteId }) => {
     const me = await requireDroit(ctx, "/documents", "faire");
+    await requireEntiteSiFournie(ctx, entiteId);
+
     const tous = await ctx.db.query("users").collect();
-    return tous
-      .filter((u) => u.isActive && !u.enAttente && String(u._id) !== String(me._id) && u.role !== "super_admin")
+    let candidats = tous.filter(
+      (u) => u.isActive && !u.enAttente && String(u._id) !== String(me._id) && u.role !== "super_admin",
+    );
+
+    if (entiteId) {
+      const entites = (await ctx.db.query("entites").collect()).map((e) => ({
+        entiteId: String(e._id), nom: e.nom, actif: e.actif, ordre: e.ordre,
+      }));
+      const parMembre = new Map<string, AccesEntite[]>();
+      for (const a of await ctx.db.query("accesEntites").collect()) {
+        const k = String(a.membreId);
+        if (!parMembre.has(k)) parMembre.set(k, []);
+        parMembre.get(k)!.push({ entiteId: String(a.entiteId), role: a.role, droitsPerso: a.droitsPerso, actif: a.actif });
+      }
+      // `atteintEntite` couvre les deux implicites : le DG et le super administrateur atteignent
+      // toute entité sans ligne d'accès, et restent donc proposables partout.
+      candidats = candidats.filter((u) =>
+        atteintEntite(
+          { role: u.role as Role, entitePrincipaleId: u.entitePrincipaleId ? String(u.entitePrincipaleId) : undefined },
+          parMembre.get(String(u._id)) ?? [],
+          entites,
+          String(entiteId),
+        ),
+      );
+    }
+
+    return candidats
       .map((u) => ({ _id: u._id, nom: u.nom ?? u.email, role: LIBELLE[u.role as Role] }))
       .sort((a, b) => a.nom.localeCompare(b.nom));
   },

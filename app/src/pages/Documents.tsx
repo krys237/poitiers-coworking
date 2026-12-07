@@ -1225,7 +1225,13 @@ export function Documents() {
 // réserve à ces membres (et au déposant), quel que soit leur niveau — décision du 28/09/2026.
 function ChoixDestinataires({ actif, valeur, nominatif, onChange }: { actif: boolean; valeur: string[]; nominatif: boolean; onChange: (v: string[], nominatif: boolean) => void }) {
   const [filtre, setFiltre] = useState("");
-  const membres = useQuery(api.documents.destinatairesPossibles, nominatif ? {} : "skip");
+  // La société vient du contexte plutôt que d'une prop traversant l'arbre. Sans elle, le serveur
+  // proposerait les membres de TOUTES les sociétés — le trou bouché le 07/12/2026.
+  const { entiteId: entiteDestinataires } = useEntite();
+  const membres = useQuery(
+    api.documents.destinatairesPossibles,
+    nominatif ? { entiteId: (entiteDestinataires as Id<"entites"> | undefined) } : "skip",
+  );
   const q = filtre.trim().toLowerCase();
   const visibles = (membres ?? []).filter((m) => !q || `${m.nom} ${m.role}`.toLowerCase().includes(q));
   const bascule = (id: string) => onChange(valeur.includes(id) ? valeur.filter((x) => x !== id) : [...valeur, id], true);
