@@ -8,6 +8,7 @@ import { v } from "convex/values";
 import { PDFDocument, StandardFonts, rgb, PDFFont, PDFPage } from "pdf-lib";
 import { libellePeriode, nomFichierPdf } from "./lib/periode";
 import { libellePeriodesConges } from "./lib/absences";
+import { modeDocument, clesDocumentDeLEnvironnement } from "./lib/transportDocument";
 
 // Les polices standard PDF n'encodent que Latin-1 : on remplace le reste (—, …, espaces fines…).
 const clean = (s: string) => (s ?? "").normalize("NFC").replace(/[–—]/g, "-").replace(/…/g, "...").replace(/[   ]/g, " ").replace(/[«»]/g, '"').replace(/[^\x20-\x7E\xA0-\xFF]/g, "?");
@@ -277,10 +278,11 @@ export const envoyerCourrier = action({
   },
   handler: async (ctx, { canaux, routageParFiche, ...args }): Promise<ResultatEnvoi> => {
     const key = process.env.RESEND_API_KEY;
-    const cleWa = !!process.env.ULTRAMSG_INSTANCE_ID && !!process.env.ULTRAMSG_TOKEN;
     const reglages: { envoiReelActive: boolean; whatsappReelActive: boolean } = await ctx.runQuery(internal.parametres.reglagesInternes, {});
     const modeEnvoi: "reel" | "simulation" = key && reglages.envoiReelActive ? "reel" : "simulation";
-    const modeWa: "reel" | "simulation" = cleWa && reglages.whatsappReelActive ? "reel" : "simulation";
+    // Une seule description de la condition d'envoi d'un document — voir `lib/transportDocument.ts`.
+    const document = modeDocument(clesDocumentDeLEnvironnement(), reglages.whatsappReelActive);
+    const modeWa: "reel" | "simulation" = document.mode;
     const parEmail = !canaux || canaux.includes("email");
     const parWhatsapp = !!canaux?.includes("whatsapp");
     const lots: any[] = await ctx.runQuery(internal.courrier.payloads, { ...args, envoi: true });

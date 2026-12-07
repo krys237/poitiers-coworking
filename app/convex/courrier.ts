@@ -4,22 +4,26 @@ import { requireDroit, requireEntiteSiFournie, requireUnDesDroits } from "./lib/
 import { lireReglages } from "./parametres";
 import { bulletinsPourPeriode } from "./lib/calculBulletins";
 import { MODELE_DEFAUT, rendreLettre, htmlEmail, libellePeriode } from "./lib/courrier";
+import { etatDocument, clesDocumentDeLEnvironnement } from "./lib/transportDocument";
 
 // L'envoi (avec PDF en pièce jointe) est une action Node : voir `paiePdf.envoyerCourrier`.
 
 // Mode d'envoi, par canal : réel si la clé est définie ET que l'interrupteur des paramètres est
 // activé ; sinon simulation (journal seul). Les conditions sont renvoyées séparément pour que l'écran
-// dise laquelle manque. E-mail : RESEND_API_KEY ; WhatsApp : ULTRAMSG_INSTANCE_ID + ULTRAMSG_TOKEN.
+// dise laquelle manque. E-mail : RESEND_API_KEY.
+//
+// Le volet WhatsApp vient de `lib/transportDocument.etatDocument` depuis le 02/12/2026 : la même
+// condition était recopiée ici et dans `paiePdf.ts`, et deux endroits qui décrivent la même donnée
+// finissent par diverger. `raison` est nouveau et dit POURQUOI le canal est en simulation.
 export const mode = query({
   args: {},
   handler: async (ctx) => {
     await requireUnDesDroits(ctx, ["/paie/courrier", "/parametres"]);
     const r = await lireReglages(ctx);
     const cle = !!process.env.RESEND_API_KEY;
-    const cleWa = !!process.env.ULTRAMSG_INSTANCE_ID && !!process.env.ULTRAMSG_TOKEN;
     return {
       reel: cle && r.envoiReelActive, cleConfiguree: cle, envoiActive: r.envoiReelActive,
-      whatsapp: { reel: cleWa && r.whatsappReelActive, cleConfiguree: cleWa, envoiActive: r.whatsappReelActive },
+      whatsapp: etatDocument(clesDocumentDeLEnvironnement(), r.whatsappReelActive),
     };
   },
 });
