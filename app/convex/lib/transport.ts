@@ -13,7 +13,7 @@ export type Canal = "whatsapp" | "push";
 export type ModeCanal = "reel" | "simulation";
 
 export type ChargeWhatsapp = {
-  modele: string;               // "poitiers_bon_a_valider"
+  modele: string;               // "coworking_bon_a_valider"
   langue: string;               // "fr"
   parametres: string[];         // dans l'ORDRE des {{1}}, {{2}}…
   metadonnees?: Record<string, string>;
@@ -182,14 +182,14 @@ export function paramNonVide(valeur: string | undefined | null, repli = "—"): 
  * L'ordre correspond exactement aux `{{1}}`, `{{2}}`, `{{3}}` soumis à Meta.
  */
 export const MODELES_WHATSAPP = [
-  "poitiers_bon_a_valider",
-  "poitiers_bon_arbitre",
-  "poitiers_litige_commande",
-  "poitiers_intervention_a_arbitrer",
-  "poitiers_intervention_suite",
-  "poitiers_document_partage",
-  "poitiers_rappel_compte_rendu",
-  "poitiers_dossier_en_attente",
+  "coworking_bon_a_valider",
+  "coworking_bon_arbitre",
+  "coworking_litige_commande",
+  "coworking_intervention_a_arbitrer",
+  "coworking_intervention_suite",
+  "coworking_document_partage",
+  "coworking_rappel_compte_rendu",
+  "coworking_dossier_en_attente",
 ] as const;
 
 export type ModeleWhatsapp = (typeof MODELES_WHATSAPP)[number];
@@ -208,25 +208,25 @@ export function construireParametresModele(
   },
 ): string[] {
   switch (modele) {
-    case "poitiers_bon_a_valider":
+    case "coworking_bon_a_valider":
       return [paramNonVide(c.reference, "N/A"), paramNonVide(c.acteurNom, "un collaborateur")];
-    case "poitiers_bon_arbitre":
+    case "coworking_bon_arbitre":
       return [
         paramNonVide(c.reference, "N/A"),
         paramNonVide(c.decision, "traité"),
         paramNonVide(c.motif, MOTIF_VIDE_REPLI),
       ];
-    case "poitiers_litige_commande":
+    case "coworking_litige_commande":
       return [paramNonVide(c.reference, "N/A"), paramNonVide(c.motif, MOTIF_VIDE_REPLI)];
-    case "poitiers_intervention_a_arbitrer":
+    case "coworking_intervention_a_arbitrer":
       return [paramNonVide(c.reference, "N/A"), paramNonVide(c.libelle, "demande d'intervention")];
-    case "poitiers_intervention_suite":
+    case "coworking_intervention_suite":
       return [paramNonVide(c.reference, "N/A"), paramNonVide(c.decision, "traitée")];
-    case "poitiers_document_partage":
+    case "coworking_document_partage":
       return [paramNonVide(c.libelle, "sans titre"), paramNonVide(c.acteurNom, "un collaborateur")];
-    case "poitiers_rappel_compte_rendu":
+    case "coworking_rappel_compte_rendu":
       return [paramNonVide(c.date, "jour"), paramNonVide(c.heure, "20h00")];
-    case "poitiers_dossier_en_attente":
+    case "coworking_dossier_en_attente":
       return [paramNonVide(c.reference, "N/A"), paramNonVide(c.duree, "plus de 24 h")];
   }
 }

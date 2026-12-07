@@ -92,7 +92,7 @@ export type MessageSortant = {
 };
 
 export type ChargeWhatsapp = {
-  modele: string;               // "poitiers_bon_a_valider"
+  modele: string;               // "coworking_bon_a_valider"
   langue: string;               // "fr"
   parametres: string[];         // dans l'ORDRE des {{1}}, {{2}}…
   metadonnees?: Record<string, string>;
@@ -124,14 +124,14 @@ dossier existant. Langue : `fr`.
 
 | Modèle | Variables | Corps proposé |
 |---|---|---|
-| `poitiers_bon_a_valider` | 1 référence, 2 nom | Bonjour, le bon de commande *{{1}}* a été soumis par {{2}} et attend votre validation dans la plateforme. |
-| `poitiers_bon_arbitre` | 1 référence, 2 décision, 3 motif | Bonjour, le bon de commande *{{1}}* a été {{2}}. Motif indiqué : {{3}}. Le détail est dans la plateforme. |
-| `poitiers_litige_commande` | 1 référence, 2 motif | Bonjour, un litige a été signalé sur le bon de commande *{{1}}*. Motif : {{2}}. Merci de le traiter dans la plateforme. |
-| `poitiers_intervention_a_arbitrer` | 1 référence, 2 objet | Bonjour, la demande d'intervention *{{1}}* a été déposée pour : {{2}}. Elle attend un arbitrage dans la plateforme. |
-| `poitiers_intervention_suite` | 1 référence, 2 décision | Bonjour, votre demande d'intervention *{{1}}* a été {{2}}. Vous pouvez en consulter le détail dans la plateforme. |
-| `poitiers_document_partage` | 1 titre, 2 nom | Bonjour, le document *{{1}}* vous a été partagé par {{2}}. Il est consultable dans la plateforme. |
-| `poitiers_rappel_compte_rendu` | 1 date, 2 heure | Bonjour, votre compte rendu du {{1}} n'a pas encore été déposé. Le créneau se ferme à {{2}}. Merci de le renseigner dans la plateforme. |
-| `poitiers_dossier_en_attente` | 1 référence, 2 durée | Bonjour, le dossier *{{1}}* attend une décision depuis {{2}}. Merci de le traiter dans la plateforme. |
+| `coworking_bon_a_valider` | 1 référence, 2 nom | Bonjour, le bon de commande *{{1}}* a été soumis par {{2}} et attend votre validation dans la plateforme. |
+| `coworking_bon_arbitre` | 1 référence, 2 décision, 3 motif | Bonjour, le bon de commande *{{1}}* a été {{2}}. Motif indiqué : {{3}}. Le détail est dans la plateforme. |
+| `coworking_litige_commande` | 1 référence, 2 motif | Bonjour, un litige a été signalé sur le bon de commande *{{1}}*. Motif : {{2}}. Merci de le traiter dans la plateforme. |
+| `coworking_intervention_a_arbitrer` | 1 référence, 2 objet | Bonjour, la demande d'intervention *{{1}}* a été déposée pour : {{2}}. Elle attend un arbitrage dans la plateforme. |
+| `coworking_intervention_suite` | 1 référence, 2 décision | Bonjour, votre demande d'intervention *{{1}}* a été {{2}}. Vous pouvez en consulter le détail dans la plateforme. |
+| `coworking_document_partage` | 1 titre, 2 nom | Bonjour, le document *{{1}}* vous a été partagé par {{2}}. Il est consultable dans la plateforme. |
+| `coworking_rappel_compte_rendu` | 1 date, 2 heure | Bonjour, votre compte rendu du {{1}} n'a pas encore été déposé. Le créneau se ferme à {{2}}. Merci de le renseigner dans la plateforme. |
+| `coworking_dossier_en_attente` | 1 référence, 2 durée | Bonjour, le dossier *{{1}}* attend une décision depuis {{2}}. Merci de le traiter dans la plateforme. |
 
 Les deux derniers servent au lot S5 : **dépose-les en même temps**, la revue Meta prend
 jusqu'à 24 h par modèle et S5 serait sinon bloqué à son tour.
@@ -151,7 +151,7 @@ leur signification sont dans `reference/HUB-WHATSAPP-API.md` §5.
 
 ### Le repli quand un motif est vide
 
-`poitiers_bon_arbitre` a une variable `motif` que Meta exige non vide. Sur une validation sans
+`coworking_bon_arbitre` a une variable `motif` que Meta exige non vide. Sur une validation sans
 commentaire, envoie **`Aucun motif précisé`** — jamais une chaîne vide, jamais un tiret seul.
 Mets ce repli dans la fonction pure de construction des paramètres, et teste-le.
 
@@ -400,7 +400,7 @@ testable **sans réseau**, parce que la construction du message est pure :
 | # | Cas | Attendu |
 |---|---|---|
 | 1 | Construction des paramètres des 8 modèles | nombre et ordre exacts attendus par chaque modèle |
-| 2 | Motif vide sur `poitiers_bon_arbitre` | `Aucun motif précisé`, jamais une chaîne vide |
+| 2 | Motif vide sur `coworking_bon_arbitre` | `Aucun motif précisé`, jamais une chaîne vide |
 | 3 | Clé d'idempotence | déterministe, ASCII, sans espace, ≤ 255 caractères |
 | 4 | Clé d'un rappel répété | **diffère d'un jour à l'autre** |
 | 5 | Politique de canal | les 13 types donnent exactement la table du §7 |

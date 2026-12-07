@@ -20,32 +20,32 @@ function verifie(nom: string, cond: boolean) {
 }
 
 // 1. Construction des paramètres des 8 modèles : nombre et ordre exacts.
-const p1 = construireParametresModele("poitiers_bon_a_valider", { reference: "CMD-2026-012", acteurNom: "AMEFFO Lucie" });
-verifie("1. poitiers_bon_a_valider (2 params dans l'ordre)", p1.length === 2 && p1[0] === "CMD-2026-012" && p1[1] === "AMEFFO Lucie");
+const p1 = construireParametresModele("coworking_bon_a_valider", { reference: "CMD-2026-012", acteurNom: "AMEFFO Lucie" });
+verifie("1. coworking_bon_a_valider (2 params dans l'ordre)", p1.length === 2 && p1[0] === "CMD-2026-012" && p1[1] === "AMEFFO Lucie");
 
-const p2 = construireParametresModele("poitiers_bon_arbitre", { reference: "CMD-2026-012", decision: "rejeté", motif: "Budget insuffisant" });
-verifie("1. poitiers_bon_arbitre (3 params dans l'ordre)", p2.length === 3 && p2[0] === "CMD-2026-012" && p2[1] === "rejeté" && p2[2] === "Budget insuffisant");
+const p2 = construireParametresModele("coworking_bon_arbitre", { reference: "CMD-2026-012", decision: "rejeté", motif: "Budget insuffisant" });
+verifie("1. coworking_bon_arbitre (3 params dans l'ordre)", p2.length === 3 && p2[0] === "CMD-2026-012" && p2[1] === "rejeté" && p2[2] === "Budget insuffisant");
 
-const p3 = construireParametresModele("poitiers_litige_commande", { reference: "CMD-2026-012", motif: "Carton manquant" });
-verifie("1. poitiers_litige_commande (2 params)", p3.length === 2 && p3[0] === "CMD-2026-012" && p3[1] === "Carton manquant");
+const p3 = construireParametresModele("coworking_litige_commande", { reference: "CMD-2026-012", motif: "Carton manquant" });
+verifie("1. coworking_litige_commande (2 params)", p3.length === 2 && p3[0] === "CMD-2026-012" && p3[1] === "Carton manquant");
 
-const p4 = construireParametresModele("poitiers_intervention_a_arbitrer", { reference: "INT-2026-004", libelle: "Panne climatiseur" });
-verifie("1. poitiers_intervention_a_arbitrer (2 params)", p4.length === 2 && p4[0] === "INT-2026-004" && p4[1] === "Panne climatiseur");
+const p4 = construireParametresModele("coworking_intervention_a_arbitrer", { reference: "INT-2026-004", libelle: "Panne climatiseur" });
+verifie("1. coworking_intervention_a_arbitrer (2 params)", p4.length === 2 && p4[0] === "INT-2026-004" && p4[1] === "Panne climatiseur");
 
-const p5 = construireParametresModele("poitiers_intervention_suite", { reference: "INT-2026-004", decision: "validée" });
-verifie("1. poitiers_intervention_suite (2 params)", p5.length === 2 && p5[0] === "INT-2026-004" && p5[1] === "validée");
+const p5 = construireParametresModele("coworking_intervention_suite", { reference: "INT-2026-004", decision: "validée" });
+verifie("1. coworking_intervention_suite (2 params)", p5.length === 2 && p5[0] === "INT-2026-004" && p5[1] === "validée");
 
-const p6 = construireParametresModele("poitiers_document_partage", { libelle: "Note de service", acteurNom: "Direction" });
-verifie("1. poitiers_document_partage (2 params)", p6.length === 2 && p6[0] === "Note de service" && p6[1] === "Direction");
+const p6 = construireParametresModele("coworking_document_partage", { libelle: "Note de service", acteurNom: "Direction" });
+verifie("1. coworking_document_partage (2 params)", p6.length === 2 && p6[0] === "Note de service" && p6[1] === "Direction");
 
-const p7 = construireParametresModele("poitiers_rappel_compte_rendu", { date: "2026-11-20", heure: "20h00" });
-verifie("1. poitiers_rappel_compte_rendu (2 params)", p7.length === 2 && p7[0] === "2026-11-20" && p7[1] === "20h00");
+const p7 = construireParametresModele("coworking_rappel_compte_rendu", { date: "2026-11-20", heure: "20h00" });
+verifie("1. coworking_rappel_compte_rendu (2 params)", p7.length === 2 && p7[0] === "2026-11-20" && p7[1] === "20h00");
 
-const p8 = construireParametresModele("poitiers_dossier_en_attente", { reference: "CMD-2026-012", duree: "26 h" });
-verifie("1. poitiers_dossier_en_attente (2 params)", p8.length === 2 && p8[0] === "CMD-2026-012" && p8[1] === "26 h");
+const p8 = construireParametresModele("coworking_dossier_en_attente", { reference: "CMD-2026-012", duree: "26 h" });
+verifie("1. coworking_dossier_en_attente (2 params)", p8.length === 2 && p8[0] === "CMD-2026-012" && p8[1] === "26 h");
 
-// 2. Motif vide sur poitiers_bon_arbitre → "Aucun motif précisé", jamais chaîne vide.
-const pVide = construireParametresModele("poitiers_bon_arbitre", { reference: "CMD-2026-012", decision: "validé", motif: "   " });
+// 2. Motif vide sur coworking_bon_arbitre → "Aucun motif précisé", jamais chaîne vide.
+const pVide = construireParametresModele("coworking_bon_arbitre", { reference: "CMD-2026-012", decision: "validé", motif: "   " });
 verifie("2. motif vide replié sur 'Aucun motif précisé'", pVide[2] === MOTIF_VIDE_REPLI && pVide[2].length > 0);
 
 // 3. Clé d'idempotence : déterministe, ASCII, sans espace, <= 255 caractères.

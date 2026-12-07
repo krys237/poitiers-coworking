@@ -34,7 +34,7 @@ const CLE = process.env.NOTIFICATION_HUB_API_KEY;
 // ---------------------------------------------------------------------------------------
 const MODELES = [
   {
-    name: "poitiers_bon_a_valider",
+    name: "coworking_bon_a_valider",
     lot: "S3",
     usage: "Un bon de commande passe en attente de validation",
     body: {
@@ -43,7 +43,7 @@ const MODELES = [
     },
   },
   {
-    name: "poitiers_bon_arbitre",
+    name: "coworking_bon_arbitre",
     lot: "S3",
     usage: "Un bon de commande est validé ou rejeté",
     body: {
@@ -52,7 +52,7 @@ const MODELES = [
     },
   },
   {
-    name: "poitiers_litige_commande",
+    name: "coworking_litige_commande",
     lot: "S3",
     usage: "Un litige est signalé à la réception d'une commande",
     body: {
@@ -61,7 +61,7 @@ const MODELES = [
     },
   },
   {
-    name: "poitiers_intervention_a_arbitrer",
+    name: "coworking_intervention_a_arbitrer",
     lot: "S3",
     usage: "Une demande d'intervention est déposée",
     body: {
@@ -70,7 +70,7 @@ const MODELES = [
     },
   },
   {
-    name: "poitiers_intervention_suite",
+    name: "coworking_intervention_suite",
     lot: "S3",
     usage: "Le demandeur apprend la décision prise sur son intervention",
     body: {
@@ -79,7 +79,7 @@ const MODELES = [
     },
   },
   {
-    name: "poitiers_document_partage",
+    name: "coworking_document_partage",
     lot: "S3",
     usage: "Un document est partagé nominativement",
     body: {
@@ -88,7 +88,7 @@ const MODELES = [
     },
   },
   {
-    name: "poitiers_rappel_compte_rendu",
+    name: "coworking_rappel_compte_rendu",
     lot: "S5",
     usage: "Rappel : le compte rendu du jour n'est pas déposé",
     body: {
@@ -97,7 +97,7 @@ const MODELES = [
     },
   },
   {
-    name: "poitiers_dossier_en_attente",
+    name: "coworking_dossier_en_attente",
     lot: "S5",
     usage: "Relance : un dossier attend une décision depuis trop longtemps",
     body: {
