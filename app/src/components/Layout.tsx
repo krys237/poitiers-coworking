@@ -44,6 +44,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FournisseurEntite, useEntite } from "@/app/EntiteActive";
 import { BandeauEntite } from "@/components/app/bandeau-entite";
+import { InvitationPush } from "@/components/app/invitation-push";
 import { useMe } from "../auth/useMe";
 import "../auth/auth.css";
 
@@ -504,6 +505,7 @@ export function Layout() {
         <Header onOpenMobileMenu={() => setMobileOpen(true)} />
         <SelecteurEntite />
         <main className={cn("flex-1 p-4 print:p-0", rail ? "sm:p-5" : "sm:p-6 lg:p-8")}>
+          <InvitationPush className="mb-4" />
           <BandeauEntite className="mb-4" />
           <Outlet />
         </main>

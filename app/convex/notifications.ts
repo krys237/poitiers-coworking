@@ -4,7 +4,8 @@ import { internalMutation, mutation, query, type MutationCtx } from "./_generate
 import { internal } from "./_generated/api";
 import { type Id } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { getCurrentUser } from "./lib/authz";
+import { getCurrentUser, requireUnDesDroits } from "./lib/authz";
+import { lireReglages } from "./parametres";
 import {
   TYPE_PAR_CLE,
   destinataires,
@@ -356,5 +357,31 @@ export const purger = internalMutation({
     }
 
     return { notifications: anciennes.length, rappels: anciensRappels.length };
+  },
+});
+
+/**
+ * État réel des deux canaux de notification : la clé est-elle posée, l'interrupteur ouvert ?
+ *
+ * Calqué sur `courrier.mode`, et pour la même raison : l'écran Paramètres doit pouvoir dire
+ * POURQUOI un canal est en simulation — clé absente ou interrupteur fermé — plutôt que
+ * d'afficher un interrupteur sans contexte. `modeCanal` exige les deux (voir `lib/transport.ts`).
+ *
+ * Ajouté le 02/12/2026 : les réglages `whatsappNotifsActive` et `pushReelActive` existaient
+ * depuis les lots S3 et S4 dans le modèle, le validateur et le moteur d'envoi, mais **aucun
+ * écran ne les exposait** — ils étaient donc impossibles à ouvrir. Constaté par le propriétaire
+ * qui les cherchait dans Paramètres → Fonctionnement.
+ */
+export const modeCanaux = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireUnDesDroits(ctx, ["/notifications", "/parametres"]);
+    const r = await lireReglages(ctx);
+    const cleHub = !!process.env.NOTIFICATION_HUB_API_KEY;
+    const cleFirebase = !!process.env.FIREBASE_SERVICE_ACCOUNT;
+    return {
+      whatsapp: { reel: cleHub && r.whatsappNotifsActive, cleConfiguree: cleHub, interrupteurActif: r.whatsappNotifsActive },
+      push: { reel: cleFirebase && r.pushReelActive, cleConfiguree: cleFirebase, interrupteurActif: r.pushReelActive },
+    };
   },
 });
