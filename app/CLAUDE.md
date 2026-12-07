@@ -4,13 +4,18 @@
 > - **Branche `dev` (Recette) :** Branche de travail actif. Nous y codons et testons en local et sur **`https://poitiers-coworking.vercel.app/`** (où sont exécutés les tests du cahier de recettes).
 > - **Branche `clean` (Production) :** Déployée sur **`https://poitiers-clean.vercel.app/`**. **Règle absolue :** on ne pousse sur `clean` que lorsqu'une fonctionnalité est entièrement propre, validée et à jour sur `dev`.
 > 
-> **Où en est le projet, et que reste-t-il ?** Lire `../ETAT-DU-PROJET.md` (point arrêté au 12/10/2026 :
-> avancement par chantier, ce que le propriétaire doit fournir, reste à faire par priorité, emplacement de chaque
-> livrable) puis `DECISIONS.md`. **Priorité en cours : masquer les actions dont le membre n'a pas le droit « Faire »**
-> (18 scénarios `conformite-droits` du cahier de recette).
+> **Où en est le projet, et que reste-t-il ?** Lire `../ETAT-DU-PROJET.md` (**point arrêté au 07/12/2026** :
+> avancement par chantier, ce qui a été livré depuis octobre, reste à faire par priorité) puis `DECISIONS.md`.
+>
+> 🔴 **Deux priorités, et la première est nouvelle :**
+> 1. **La production porte DEUX entités depuis le 07/12** (`poitiers` et `e-dr-tim`). `entiteId` étant encore
+>    optionnel au schéma, tout écran non câblé affiche en silence les données de l'autre société. Passe de
+>    vérification à faire, écran par écran, avec de la donnée dans les deux — § 1 bis de `../ETAT-DU-PROJET.md`.
+> 2. **Masquer les actions dont le membre n'a pas le droit « Faire »** (18 scénarios `conformite-droits`).
 
-> ⚠️ **Deux agents travaillent en parallèle sur ce dépôt.** Lire `CONSIGNES-MULTI-AGENTS.md`
-> (partage des fichiers, branches, worktrees) **avant** toute modification.
+> ⚠️ **Le dépôt a plusieurs worktrees** (`git worktree list` fait foi) et des lots sont confiés à des
+> sous-agents. Lire `CONSIGNES-MULTI-AGENTS.md` (partage des fichiers, branches, worktrees) **avant** toute
+> modification, et donner à chaque exécutant la liste des fichiers qu'il ne doit pas ouvrir.
 
 > 📦 **Un chantier confié à un exécutant qui n'a pas le dépôt** (agent cloud, échange par archive) :
 > lire le skill `.agents/skills/lot-agent-externe/SKILL.md`. Il dit comment fabriquer un lot sans y
@@ -162,9 +167,21 @@ Convex agent skills for common tasks can be installed by running
   le seed complète la date des employés de démo qui n'en ont pas.
 
 ## Phase 2 — grand livre financier & documents
-- `convex/lib/tresorerie.ts` (PUR) : `BLOCS` (8 entités, clés stables `poitiers|lilas|carte_visa|edrtim_finance|medicaments|biodiagnostic|med_esthetic|autres`),
-  `SOLDES` (9 principaux = cartes J0 + 3 secondaires), `calculerSoldes(ouverture, mouvements)` = **J-1 + entrées − retraits** par canal,
+- `convex/lib/tresorerie.ts` (PUR) : `BLOCS` (**8 blocs**, clés stables `poitiers|carte_visa|edrtim_finance|medicaments|biodiagnostic|biodiagnostic_advens|med_esthetic|autres`),
+  `SOLDES` (**9 au total, 7 principaux**), `calculerSoldes(ouverture, mouvements)` = **J-1 + entrées − retraits** par canal,
   `recetteTotale` = somme de toutes les ENTRÉES (retraits exclus). Test : `npm run test:tresorerie`.
+  - **Le bloc `lilas` et le solde `edrtim` ont été RETIRÉS le 02/12/2026** : jamais une seule écriture en 48 journées.
+    Ne pas confondre `edrtim` (retiré) et **`edrtim_finance`** (conservé, il porte de la donnée).
+  - **Frais de retrait** depuis le 02/12 : `frais_om`, `frais_momo`, `frais_banque`, de sens **retrait** — donc ils
+    diminuent le solde du canal **sans jamais entrer dans la recette du jour**. Saisis à la main, jamais calculés.
+  - **Solde `advens`** : le bloc « Autres prestations » n'alimentait aucune tuile (76,9 M depuis le 15/10). Il absorbe
+    l'apport `biodiagnostic_advens`. ⚠️ `partage` (« Invest ») en est **volontairement exclu** et n'alimente aucun
+    solde : le DAF n'a pas encore désigné le sien.
+  - **Clôture** : `convex/lib/cloture.ts` — une journée clôturée n'est **jamais** réécrite, et la chaîne reprend
+    depuis ses soldes stockés. Test : `npm run test:cloture`.
+  - ⚠️ **Après tout changement de `lib/tresorerie.ts`, lancer `financier.recalculerToutesLesJournees`** : le tableau
+    de bord lit les soldes *stockés* et l'écran les *recalcule*. Sans rejeu, les deux écrans divergent (constat É4 de
+    `docs/coherence/ECARTS-CHIFFRES-DERIVES.md`).
 - `convex/financier.ts` : `journee(date)` (journée réelle ou virtuelle, ouverture = J0 saisis sinon soldes de la **dernière journée
   enregistrée avant la date**), `enregistrer` (recalcule en chaîne les journées suivantes), `prendreVerrou`/`libererVerrou`
   (verrou par membre, **expire après 15 min**), `cloturerMois` (journées immuables, table `cloturesFinancieres`), `historique` (14 j),

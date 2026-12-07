@@ -591,6 +591,46 @@ inlinées **au build** : il faut un nouveau déploiement pour qu'elles arrivent 
 
 ---
 
+## 7 sexies. 🔴 ALERTE du 07/12/2026 — deux entités en production
+
+| | |
+|---|---|
+| Entités en production | **`poitiers` ET `e-dr-tim`** — il n'y en avait qu'une jusque-là |
+| Conséquence | le sélecteur de société **s'affiche désormais**, et la fenêtre de risque du § 7 ter est OUVERTE |
+
+Le § 7 ter disait : « En production il n'existe **qu'une** société, donc le sélecteur ne s'affiche pas et personne
+n'est trompé. La fenêtre de danger s'ouvrira le jour où une seconde société y sera créée. » **Ce jour est arrivé.**
+
+`entiteId` est encore **optionnel** au schéma : chaque requête filtre quand une entité est fournie et se comporte
+comme avant sinon. C'est ce qui a protégé l'existant — et c'est ce qui **masque les écrans qu'on a oublié de
+câbler**. Le défaut a déjà été payé deux fois (la frise annuelle affichait les services de POITIERS sous EDR-TIM),
+et le typecheck ne peut pas le voir.
+
+**Relevé du 07/12 sur `convex/documents.ts`** : `liste` et `deposer` sont scopées ; **`obtenirUrl`, `apercuUrl`,
+`supprimer` et `destinatairesPossibles` ne vérifient pas l'entité**. Les trois premières exigent un identifiant de
+document, normalement obtenu par `liste` (scopée), donc l'exposition est indirecte.
+**`destinatairesPossibles` peut en revanche révéler les membres d'une autre entité** — c'est le plus direct des
+quatre. (`primes.ts` a été vérifié au passage : il ne reste qu'une `internalMutation` de nettoyage, aucun risque.)
+
+**À faire avant tout usage réel de la seconde entité** : une passe écran par écran **avec de la donnée dans les
+deux**, puis rendre `entiteId` obligatoire au schéma — ce qui transforme chaque oubli en erreur de typage. C'est la
+dernière étape du chantier, et elle ne se fait qu'une fois tous les écrans câblés.
+
+### Les chiffres de la production au 07/12
+
+| | |
+|---|---|
+| `employes` | **93** *(88 le 24/11 — l'import continue)* |
+| `users` | **82** |
+| `journeesFinancieres` | **51** (15/10 → 02/12), **aucun mois clôturé** |
+| `bulletins` | **0** |
+| `appareils` (push) | **2** |
+| `entites` | **2** — `poitiers`, `e-dr-tim` |
+
+Rappel de la règle du § 10 : ces chiffres bougent entre deux séances. **Les relire juste avant de les annoncer.**
+
+---
+
 ## 8. Ce qui reste ouvert
 
 ### ⚠️ Arbitrage de PAIE en attente, demandé le 27/11/2026
