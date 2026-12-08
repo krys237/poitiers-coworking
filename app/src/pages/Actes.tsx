@@ -31,7 +31,6 @@ import { SelecteurPeriode } from "@/components/app/selecteur-periode";
 import { Flag } from "@/components/ui/flag";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableVide,
@@ -99,14 +98,18 @@ export function Actes() {
     (c) => c.obligatoire && !(valeurs[c.nom] ?? "").trim(),
   );
 
-  const parFamille = React.useMemo(() => {
-    const m = new Map<FamilleActe, typeof modeles>();
-    for (const x of modeles) {
-      const f = x.famille as FamilleActe;
-      m.set(f, [...(m.get(f) ?? []), x]);
-    }
-    return [...m.entries()];
-  }, [modeles]);
+  const optionsActes = React.useMemo(
+    () => [...modeles]
+      .sort((a, b) => a.ordre - b.ordre)
+      .map((m) => ({
+        valeur: m.code,
+        libelle: m.libelle,
+        note: LIBELLE_FAMILLE[m.famille as FamilleActe],
+        recherche: `${m.famille} ${m.code.replace(/_/g, " ")}`,
+      })),
+    [modeles],
+  );
+
 
   return (
     <div className="space-y-4">
@@ -148,23 +151,17 @@ export function Actes() {
             <div className="rounded-2xl border border-filet bg-surface p-3 shadow-xs">
               <label className="grid gap-1 text-xs">
                 Type d'acte
-                <Select value={code} onValueChange={setCode}>
-                  <SelectTrigger aria-label="Type d'acte">
-                    <SelectValue placeholder="Choisir un acte…" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {parFamille.map(([famille, liste]) => (
-                      <React.Fragment key={famille}>
-                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-encre-pale">
-                          {LIBELLE_FAMILLE[famille]}
-                        </div>
-                        {liste.map((m) => (
-                          <SelectItem key={m.code} value={m.code}>{m.libelle}</SelectItem>
-                        ))}
-                      </React.Fragment>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {/* Champ à saisie assistée (recette du 08/12/2026) : la liste Radix ne défilait plus
+                    vers le haut une fois déroulée, et 18 modèles demandent une recherche par mot-clé
+                    (« congé », « stage », « CNPS »…). La famille sert de précision et de critère. */}
+                <ChampAutocomplete
+                  strict
+                  valeur={code}
+                  ariaLabel="Type d'acte"
+                  placeholder="Choisir un acte, ou taper un mot-clé…"
+                  options={optionsActes}
+                  onChange={(v) => setCode(v)}
+                />
               </label>
 
               {modele ? (
