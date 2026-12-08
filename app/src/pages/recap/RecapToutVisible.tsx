@@ -22,7 +22,7 @@ import { SqueletteTableau } from "@/components/app/chargement";
 import { TableVide } from "@/components/ui/table";
 import {
   type Brouillon, type BulletinLigne, type Champ, type FiltreRecap, type RecapPaie, type Valeurs, LIBELLE, SOCIETES, UNITE,
-  BarreFiltre, BarreRecap, EtatLigneBadge, LegendeRecap, N, PastilleSociete, TuilesRecap, ficheDe, totaux,
+  BadgeReport, BarreFiltre, BarreRecap, EtatLigneBadge, absencesUtilisees, LegendeRecap, N, PastilleSociete, TuilesRecap, ficheDe, totaux,
 } from "./commun";
 
 /** Cellule modifiable en place : texte formaté au repos, saisie brute au focus. */
@@ -172,6 +172,8 @@ export function RecapToutVisible({
   const { cloture, paie } = recap;
   const bulletins = filtre.visibles;
   const t = totaux(bulletins);
+  // Colonne retirée le 08/12/2026, sauf pour un mois qui porte encore un montant d'absence.
+  const absences = absencesUtilisees(recap);
   const hauteurMax = filtre.hauteurMax(40, 46, 42);
   const ro = cloture;
 
@@ -237,7 +239,7 @@ export function RecapToutVisible({
                 <th className={TH}>Ancienneté</th>
                 <th className={cn(TH, "bg-ocean-nuit")}>Total 1</th>
                 <th className={TH}>Sanctions</th>
-                <th className={TH}>Absence</th>
+                {absences ? <th className={TH}>Absence</th> : null}
                 <th className={TH}>Dettes de soins</th>
                 <th className={TH}>Acompte / dette</th>
                 <th className={TH}>Impôts &amp; CNPS</th>
@@ -276,6 +278,7 @@ export function RecapToutVisible({
                           <span className="truncate">{b.fonction ?? "—"}</span>
                           <PastilleSociete societe={b.societe} />
                           <EtatLigneBadge etat={brouillon.etat(id)} />
+                          <BadgeReport de={brouillon.reporteDe(id)} />
                         </span>
                       </div>
                     </td>
@@ -307,7 +310,7 @@ export function RecapToutVisible({
                     <td className={TD}>{cel(b, "ancienneteSeparee")}</td>
                     <td className={cn(TD, "bg-ocean-brume font-semibold")}><N valeur={d?.total1 ?? b.brut} /></td>
                     <td className={TD}>{cel(b, "sanctions")}</td>
-                    <td className={TD}>{cel(b, "absences")}</td>
+                    {absences ? <td className={TD}>{cel(b, "absences")}</td> : null}
                     <td className={TD}>{cel(b, "dettesSoins")}</td>
                     <td className={TD}>{cel(b, "acompte")}</td>
                     <td className={TD} title="CNPS + IRPP + CAC + TDL + RAV + CFC salarial">
@@ -348,7 +351,7 @@ export function RecapToutVisible({
                   <td className={TD}><N valeur={t.heuresSup} /></td>
                   <td className={TD}><N valeur={t.ancienneteSeparee} /></td>
                   <td className={cn(TD, "bg-ocean-brume")}><N valeur={t.total1} /></td>
-                  <td className={TD} /><td className={TD} /><td className={TD} />
+                  <td className={TD} />{absences ? <td className={TD} /> : null}<td className={TD} />
                   <td className={TD}><N valeur={t.acompte} /></td>
                   <td className={TD}><N valeur={t.chargesSalariales} /></td>
                   <td className={TD} />

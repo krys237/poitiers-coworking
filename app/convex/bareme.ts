@@ -49,6 +49,7 @@ const valeursV = v.object({
   // Corrections du lot R2 : absentes = comportement d'avant la correction.
   transportTaxable: v.optional(v.boolean()), atmpPlafonne: v.optional(v.boolean()),
   cfcPatronalEtFneSurBrut: v.optional(v.boolean()), seuilExoneration: v.optional(v.number()),
+  primesProratisees: v.optional(v.boolean()), primesReportees: v.optional(v.boolean()),
   groupeRisqueAtmp: v.optional(v.union(v.literal("A"), v.literal("B"), v.literal("C"))),
   tdlBareme: v.optional(v.array(v.object({ jusqua: v.union(v.number(), v.null()), montant: v.number() }))), ravBareme: v.optional(v.array(v.object({ jusqua: v.union(v.number(), v.null()), montant: v.number() }))),
   // Allocation de congé (lot R4) : absentes = les valeurs arbitrées du 05/11/2026.
@@ -81,6 +82,7 @@ export const upsert = mutation({
       irppBrackets: tranches, abattementIrppAnnuel: b.abattementIrppAnnuel ?? 500000, tdlActif: b.tdlActif ?? true, ravActif: b.ravActif ?? true,
       transportTaxable: b.transportTaxable, atmpPlafonne: b.atmpPlafonne,
       cfcPatronalEtFneSurBrut: b.cfcPatronalEtFneSurBrut, seuilExoneration: b.seuilExoneration,
+      primesProratisees: b.primesProratisees, primesReportees: b.primesReportees,
       groupeRisqueAtmp: b.groupeRisqueAtmp,
       tdlBareme: b.tdlBareme, ravBareme: b.ravBareme,
       allocationPlafondMois: b.allocationPlafondMois,
@@ -226,5 +228,48 @@ export const ouvrirVersionCorrectionsR2 = internalMutation({
     });
     await journaliser(ctx, { auteurNom: "Agent de déploiement (CLI)", action: "bareme_version", cible: effectiveFrom, detail: source });
     return { fait: true, id, effectiveFrom, tauxReprisDe: enVigueur.effectiveFrom, correctionsAppliquees: manquantes };
+  },
+});
+
+/**
+ * Active, à partir de `effectiveFrom`, les deux règles des primes demandées par la RH le
+ * 08/12/2026 : prorata des primes de présence et report des primes d'un mois sur l'autre.
+ *
+ *  - une version existe à cette date → on y pose les deux drapeaux. Acceptable seulement parce
+ *    qu'aucun mois n'est clôturé à partir de cette date : refusé sinon, motif à l'appui ;
+ *  - sinon → nouvelle version, taux et corrections recopiés de la version en vigueur.
+ *
+ * Les mois antérieurs gardent leur calcul. Idempotente.
+ *   npx convex run --prod bareme:activerReglesPrimes '{"effectiveFrom":"2026-12-01"}'
+ */
+export const activerReglesPrimes = internalMutation({
+  args: { effectiveFrom: v.string() },
+  handler: async (ctx, { effectiveFrom }) => {
+    if (!/^\d{4}-\d{2}-01$/.test(effectiveFrom))
+      return { fait: false, motif: "Date d'effet attendue au premier du mois, au format AAAA-MM-01." };
+    const premierMois = effectiveFrom.slice(0, 7);
+    const clotures = (await ctx.db.query("cloturesPaie").collect()).filter((c) => c.periode >= premierMois);
+    if (clotures.length)
+      return { fait: false, motif: `Mois déjà clôturé(s) à partir de ${premierMois} : ${[...new Set(clotures.map((c) => c.periode))].join(", ")}. Changer leurs règles fausserait des bulletins figés.` };
+
+    const regles = { primesProratisees: true, primesReportees: true };
+    const versions = await ctx.db.query("baremes").withIndex("by_effective").order("desc").collect();
+    const aLaDate = versions.find((b) => b.effectiveFrom === effectiveFrom);
+    if (aLaDate) {
+      if (aLaDate.primesProratisees && aLaDate.primesReportees)
+        return { fait: false, motif: `La version du ${effectiveFrom} applique déjà les deux règles.` };
+      await ctx.db.patch(aLaDate._id, regles);
+      await journaliser(ctx, { auteurNom: "Agent de déploiement (CLI)", action: "bareme_version", cible: effectiveFrom, detail: "Règles des primes activées (prorata, report)" });
+      return { fait: true, mode: "version existante complétée", effectiveFrom };
+    }
+    const enVigueur = versions.find((b) => b.statut === "actif" && b.effectiveFrom <= effectiveFrom);
+    if (!enVigueur) return { fait: false, motif: `Aucune version active en vigueur au ${effectiveFrom}.` };
+    const { _id, _creationTime, ...taux } = enVigueur;
+    const source = `${enVigueur.source} — règles des primes du 08/12/2026 (prorata, report), taux repris de la version du ${enVigueur.effectiveFrom}`;
+    const id = await ctx.db.insert("baremes", {
+      ...taux, ...regles, effectiveFrom, source, controleLe: new Date().toISOString(), statut: "actif",
+    });
+    await journaliser(ctx, { auteurNom: "Agent de déploiement (CLI)", action: "bareme_version", cible: effectiveFrom, detail: source });
+    return { fait: true, mode: "nouvelle version", id, effectiveFrom, tauxReprisDe: enVigueur.effectiveFrom };
   },
 });

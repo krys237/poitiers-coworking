@@ -14,7 +14,8 @@ import { Doc, Id } from "../_generated/dataModel";
 import { rubriquesPourPeriode } from "../rubriques";
 import { statutDocument } from "./immatriculation";
 import { rubriquesDeLaSaisie } from "./rubriques";
-import { computeBulletin, SaisieMois, Bareme, LigneGain, LigneCotisation, Extras, DetailsBulletin } from "./paie";
+import { reportPrimes, type Report } from "./reportPrimes";
+import { baremeDepuisDocument, computeBulletin, SaisieMois, Bareme, LigneGain, LigneCotisation, Extras, DetailsBulletin } from "./paie";
 import {
   cleCouple, pourSociete, rattachementsEffectifs, societePrincipale, toutesPourSociete, subitLesRetenues,
   type Rattachement, type Societe,
@@ -84,6 +85,12 @@ export interface BulletinPeriode {
    * Écart É1 de `docs/coherence/ECARTS-CHIFFRES-DERIVES.md`.
    */
   allocation?: { dateDepart: string; dateRetourPrecedent?: string; dateEmbauche?: string; regles: Partial<ReglesAllocation> };
+  /**
+   * Présent quand le couple n'a pas de saisie ce mois-ci et que ses primes sont REPRISES de sa
+   * dernière saisie (`lib/reportPrimes`, 08/12/2026). L'écran s'en sert comme valeurs de départ
+   * — pour afficher exactement ce que le serveur a calculé — et le signale.
+   */
+  report?: { de: string; valeurs: Record<string, number> };
 }
 
 const SAISIE_VIDE = {
@@ -92,19 +99,8 @@ const SAISIE_VIDE = {
 };
 
 export function baremeFromDoc(b: Doc<"baremes">): Bareme {
-  return {
-    plafondCnps: b.plafondCnps, tauxPvidSal: b.tauxPvidSal, tauxPvidPat: b.tauxPvidPat,
-    tauxPf: b.tauxPf, tauxAtmp: b.tauxAtmp, tauxCfcSal: b.tauxCfcSal, tauxCfcPat: b.tauxCfcPat,
-    tauxFne: b.tauxFne, abattementIrppPct: b.abattementIrppPct, tauxCac: b.tauxCac,
-    irppBrackets: b.irppBrackets,
-    abattementIrppAnnuel: b.abattementIrppAnnuel ?? 500000, tdlActif: b.tdlActif ?? true, ravActif: b.ravActif ?? true,
-    // Corrections du lot R2 : laissées telles quelles, y compris absentes — une version de
-    // barème antérieure rejoue ainsi exactement le calcul de son époque.
-    transportTaxable: b.transportTaxable, atmpPlafonne: b.atmpPlafonne,
-    cfcPatronalEtFneSurBrut: b.cfcPatronalEtFneSurBrut, seuilExoneration: b.seuilExoneration,
-    groupeRisqueAtmp: b.groupeRisqueAtmp,
-    tdlBareme: b.tdlBareme, ravBareme: b.ravBareme,
-  };
+  // La projection vit dans `lib/paie.baremeDepuisDocument`, partagée avec l'aperçu de l'écran.
+  return baremeDepuisDocument(b);
 }
 
 export async function baremePourPeriode(ctx: Ctx, periode: string) {
@@ -243,9 +239,19 @@ export async function bulletinsPourPeriode(ctx: Ctx, periode: string, entiteId?:
     const r = resumeMois({ employe: e, evenements: evs, periode, congesParMois, feries });
     const saisies = await ctx.db.query("saisiesMensuelles")
       .withIndex("by_employe_periode", (q) => q.eq("employeId", e._id).eq("periode", periode)).collect();
+    // Les saisies antérieures, lues seulement si un couple en a besoin pour son report.
+    let anterieures: typeof saisies | null = null;
 
     for (const rat of rattachements) {
-      const saisie = pourSociete(saisies, rat.societe, principale);
+      const saisieDuMois = pourSociete(saisies, rat.societe, principale);
+      // Report des primes (08/12/2026) : sans saisie ce mois-ci, les montants de la dernière.
+      let report: Report | null = null;
+      if (!saisieDuMois && bareme.primesReportees) {
+        anterieures ??= await ctx.db.query("saisiesMensuelles")
+          .withIndex("by_employe_periode", (q) => q.eq("employeId", e._id).lt("periode", periode)).collect();
+        report = reportPrimes(anterieures, periode, (l) => pourSociete(l, rat.societe, principale));
+      }
+      const saisie = saisieDuMois ?? (report ? (report.valeurs as Partial<typeof saisies[number]>) : undefined);
       const s: SaisieMois = {
         ...SAISIE_VIDE, ...(saisie ?? {}),
         primeAssiduite: saisie?.primeAssiduite ?? 0, indemniteLogement: saisie?.indemniteLogement ?? 0, absences: saisie?.absences ?? 0,
@@ -301,6 +307,7 @@ export async function bulletinsPourPeriode(ctx: Ctx, periode: string, entiteId?:
         lignesGain: calc.lignesGain, cotisations: calc.cotisations, details: calc.details,
         periodeDu: bornes.du, periodeAu: bornes.au, datePaiement: bornes.paiement, valide: false,
         ...(entreesAlloc ? { allocation: entreesAlloc } : {}),
+        ...(report ? { report: { de: report.de, valeurs: { ...report.valeurs, joursTravailles: s.joursTravailles } } } : {}),
       });
     }
   }

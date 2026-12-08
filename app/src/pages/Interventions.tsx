@@ -12,6 +12,7 @@
  * suivent le droit « Faire » (`convex/interventions.ts`).
  */
 import * as React from "react";
+import { BandeauBrouillonRestaure, useFormulaireConserve } from "@/components/app/brouillon-formulaire";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
 import {
@@ -314,6 +315,8 @@ function DetailIntervention({ id, peutArbitrer, onFermer }: { id: string; peutAr
   const [enCours, setEnCours] = React.useState(false);
 
   React.useEffect(() => { setTexte(""); setMotif(""); }, [id]);
+  // Le commentaire en cours de rédaction est conservé, par intervention (08/12/2026).
+  useFormulaireConserve(`intervention-commentaire:${id}`, texte, setTexte, (t) => !t.trim());
 
   const transition = async (s: Statut, commentaire?: string) => {
     setEnCours(true);
@@ -505,6 +508,16 @@ function NouvelleIntervention({
   const apercus = React.useMemo(() => fichiers.map((x) => ({ nom: x.name, url: x.type.startsWith("image/") ? URL.createObjectURL(x) : null })), [fichiers]);
   React.useEffect(() => () => apercus.forEach((a) => a.url && URL.revokeObjectURL(a.url)), [apercus]);
   React.useEffect(() => { if (ouvert) { setF(vierge()); setLignes([{ ...LIGNE_VIDE }]); setFichiers([]); } }, [ouvert]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Brouillon conservé (08/12/2026), déclaré APRÈS la remise à zéro d'ouverture pour la
+  // recouvrir. Les photos ne peuvent pas être conservées (fichiers locaux) : seul le texte l'est.
+  const valeurConservee = React.useMemo(() => ({ f, lignes }), [f, lignes]);
+  const brouillon = useFormulaireConserve(
+    ouvert && entiteId ? `intervention:${entiteId}:nouvelle` : null,
+    valeurConservee,
+    (v) => { setF(v.f); setLignes(v.lignes); },
+    (v) => !v.f.titre.trim() && !v.f.lieu.trim() && !v.f.service.trim() && !v.f.chefService.trim()
+      && !v.f.methode.trim() && !v.f.commentaireInitial.trim() && v.lignes.every((l) => !l.produit.trim()),
+  );
 
   const majLigne = (i: number, patch: Partial<Ligne>) => setLignes((ls) => ls.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const lignesValides = lignes.filter((l) => l.produit.trim() && l.quantite > 0);
@@ -527,6 +540,7 @@ function NouvelleIntervention({
         lignes: lignesValides.map((l) => ({ produit: l.produit.trim(), quantite: Number(l.quantite), prixUnitaire: Number(l.prixUnitaire) })),
       });
       toast.success(`Intervention ${r.reference} déposée`, { description: `${photos.length} photo(s) · en attente de validation` });
+      brouillon.effacer();
       onCreee(String(r.id));
     } catch (err) {
       toast.error("La demande n'a pas été déposée", { description: messageErreur(err) });
@@ -554,6 +568,7 @@ function NouvelleIntervention({
             <DialogTitle>Nouvelle intervention</DialogTitle>
             <DialogDescription>Trois étapes : la demande, le matériel chiffré, les photos. La référence INT-AAAA-NNN est attribuée au dépôt.</DialogDescription>
           </DialogHeader>
+          <div className="mt-3"><BandeauBrouillonRestaure brouillon={brouillon} /></div>
 
           <div className="mt-4 flex flex-col gap-5">
             <section>

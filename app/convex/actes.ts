@@ -101,7 +101,11 @@ async function referencesDeLaSerie(ctx: any, format: string, entiteId?: Id<"enti
 const referenceProposee = async (ctx: any, format: string, date: string, entiteId?: Id<"entites">) =>
   construireReference(
     format,
-    prochaineSequence((await referencesDeLaSerie(ctx, format, entiteId)).map((a) => a.reference), +date.slice(0, 4)),
+    // Un format sans année (`{n}/CA/PP/DAF/DRH`) numérote en continu, sans repartir à 1 en janvier.
+    prochaineSequence(
+      (await referencesDeLaSerie(ctx, format, entiteId)).map((a) => a.reference),
+      format.includes("{aaaa}") ? +date.slice(0, 4) : null,
+    ),
     date,
   );
 
@@ -418,6 +422,35 @@ export const mettreAJourModelesPresence = internalMutation({
       if (erreurs.length) throw new Error(`Modèle ${nonAffilie.code} incohérent : ${erreurs.join(" ")}`);
       await ctx.db.insert("modelesActes", versLigne(nonAffilie));
       compteRendu.push(`${nonAffilie.code} ajouté.`);
+    }
+    return { compteRendu };
+  },
+});
+
+/** Les quatre modèles versés par la RH le 08/12/2026 (dossier `modele/new`). */
+const MODELES_DU_08_12 = ["ATT_COLLABORATION", "CONGE_DIPE", "CONGE_DIPE_SUPPLEMENTAIRE", "CONGE_HORS_DIPE"];
+
+/**
+ * Ajoute en base les quatre modèles du 08/12/2026 — et eux seuls, nommément : un code absent de
+ * la base n'est pas forcément un oubli. Idempotente, rend son compte rendu. Ne fait rien sur une
+ * base sans modèles : le catalogue du code y fait déjà foi.
+ *   npx convex run --prod actes:ajouterModelesDu0812
+ */
+export const ajouterModelesDu0812 = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const enBase = await ctx.db.query("modelesActes").collect();
+    if (!enBase.length) return { compteRendu: ["Aucun modèle en base : le catalogue du code fait foi, rien à faire."] };
+    const deja = new Set(enBase.map((m) => m.code));
+    const compteRendu: string[] = [];
+    for (const code of MODELES_DU_08_12) {
+      if (deja.has(code)) { compteRendu.push(`${code} déjà présent.`); continue; }
+      const m = MODELES_DEFAUT.find((x) => x.code === code);
+      if (!m) throw new Error(`Modèle ${code} absent du catalogue du code.`);
+      const erreurs = validerModele(m);
+      if (erreurs.length) throw new Error(`Modèle ${code} incohérent : ${erreurs.join(" ")}`);
+      await ctx.db.insert("modelesActes", versLigne(m));
+      compteRendu.push(`${code} ajouté.`);
     }
     return { compteRendu };
   },

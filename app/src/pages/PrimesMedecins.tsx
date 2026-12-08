@@ -26,6 +26,7 @@ import { Barres } from "@/components/app/barres";
 import { BoutonConfirmation } from "@/components/app/bouton-action";
 import { CelluleNombre, Champ, ChampNombre } from "@/components/app/champs";
 import { BoutonPersistance, useSaisiePersistante } from "@/components/app/saisie-persistante";
+import { BandeauBrouillonRestaure, useFormulaireConserve } from "@/components/app/brouillon-formulaire";
 import { SelecteurLignes, useLignesVisibles } from "@/components/app/lignes-visibles";
 import { SqueletteTableau } from "@/components/app/chargement";
 import { SelecteurPeriode } from "@/components/app/selecteur-periode";
@@ -78,6 +79,11 @@ export function PrimesMedecins() {
   const { verrouillee, Cadenas } = useVerrouSaisie(primes);
 
   const [form, setForm] = React.useState<FormPrime | null>(null);
+  // Brouillon conservé de la fenêtre de saisie (08/12/2026) : par société, mois et prime.
+  const brouillonForm = useFormulaireConserve(
+    form && entiteId ? `primes-medecins:${entiteId}:${periode}:${form.primeId ?? "nouvelle"}` : null,
+    form, (v) => setForm(v),
+  );
   const [importEnCours, setImportEnCours] = React.useState<{ fichier: File; categorie: CategoriePrime } | null>(null);
   const fichierRef = React.useRef<HTMLInputElement>(null);
 
@@ -200,6 +206,7 @@ export function PrimesMedecins() {
                 {persistant && (
                   <LigneSaisiePrime
                     categorie={categorieCourante}
+                    cleBrouillon={entiteId ? `primes-medecins-ligne:${entiteId}:${periode}` : null}
                     onEnregistrer={async (p) => {
                       await enregistrerPrime({ entiteId: entiteIdTyped, periode, categorie: p.categorie, designation: p.designation, dateDebut: p.dateDebut || undefined, dateFin: p.dateFin || undefined, actes: p.actes, montantUnitaire: p.montantUnitaire, notes: p.notes || undefined });
                       toast.success(`Prime ajoutée — ${p.designation}`, { description: `${fcfa(montantTotalPrime(p.actes, p.montantUnitaire))} · ${LIBELLE_CATEGORIE[p.categorie]}` });
@@ -277,6 +284,7 @@ export function PrimesMedecins() {
                 try {
                   await enregistrerPrime({ entiteId: entiteIdTyped, primeId: (primeId ?? undefined) as any, periode, categorie: p.categorie, designation: p.designation, dateDebut: p.dateDebut || undefined, dateFin: p.dateFin || undefined, actes: Number(p.actes) || 0, montantUnitaire: Number(p.montantUnitaire) || 0, notes: p.notes || undefined });
                   toast.success(primeId ? "Prime mise à jour" : "Prime ajoutée", { description: `${p.designation} · ${fcfa(montantTotalPrime(p.actes, p.montantUnitaire))} · ${LIBELLE_CATEGORIE[p.categorie]}` });
+                  brouillonForm.effacer();
                   setForm(null);
                   if (categorie !== "toutes" && categorie !== p.categorie) setCategorie(p.categorie);
                 } catch (err) { toast.error("Enregistrement refusé", { description: messageErreur(err) }); }
@@ -286,6 +294,7 @@ export function PrimesMedecins() {
                 <DialogTitle>{form.primeId ? "Modifier la prime" : "Nouvelle prime médecin"}</DialogTitle>
                 <DialogDescription>{libellePeriode(periode)} · montant = actes × montant unitaire.</DialogDescription>
               </DialogHeader>
+              <div className="mt-3"><BandeauBrouillonRestaure brouillon={brouillonForm} /></div>
               <div className="mt-4 grid grid-cols-1 gap-3 min-[480px]:grid-cols-2">
                 <Champ libelle="Médecin" requis>{(a) => <Input {...a} required placeholder="Dr Nom Prénom" value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} />}</Champ>
                 <Champ libelle="Catégorie" requis>
@@ -352,9 +361,16 @@ export function PrimesMedecins() {
 
 const CELLULE_SAISIE = "bg-ocean-brume/40 align-middle";
 
-function LigneSaisiePrime({ categorie, onEnregistrer }: { categorie: CategoriePrime; onEnregistrer: (p: Omit<FormPrime, "primeId">) => Promise<void> }) {
+function LigneSaisiePrime({ categorie, cleBrouillon, onEnregistrer }: { categorie: CategoriePrime; cleBrouillon: string | null; onEnregistrer: (p: Omit<FormPrime, "primeId">) => Promise<void> }) {
   const vierge = React.useCallback((): Omit<FormPrime, "primeId"> => ({ categorie, designation: "", dateDebut: "", dateFin: "", actes: 0, montantUnitaire: 0, notes: "" }), [categorie]);
   const [p, setP] = React.useState(vierge);
+  // La ligne de saisie permanente est conservée elle aussi (08/12/2026) : une frappe non validée
+  // survit à un rechargement. Une ligne vide n'est pas un brouillon, quelle que soit sa catégorie.
+  const brouillon = useFormulaireConserve(cleBrouillon, p, setP,
+    (x) => !x.designation.trim() && !x.dateDebut && !x.dateFin && !x.actes && !x.montantUnitaire && !x.notes.trim());
+  React.useEffect(() => {
+    if (brouillon.restaureLe) toast.info("Saisie non enregistrée restaurée dans la ligne de saisie", { description: "Entrée pour l'ajouter, Échap pour la vider." });
+  }, [brouillon.restaureLe]);
   const [enCours, setEnCours] = React.useState(false);
   const premier = React.useRef<HTMLInputElement>(null);
   // Le filtre de catégorie change → la ligne suit (sans écraser une saisie en cours).

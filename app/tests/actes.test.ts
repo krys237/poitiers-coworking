@@ -15,8 +15,9 @@ const modele = (code: string) => MODELES_DEFAUT.find((m) => m.code === code)!;
 
 // ===========================================================================
 titre("Catalogue des modèles");
-// 13 modèles de son classeur + la version « non affilié CNPS » de l'attestation de présence (08/12/2026).
-check("les 13 modèles de son classeur, plus la présence non affiliée", MODELES_DEFAUT.length === 14, MODELES_DEFAUT.length);
+// 13 modèles de son classeur + la version « non affilié CNPS » de l'attestation de présence, puis
+// les 4 modèles versés le 08/12/2026 (collaboration, congés DIPE ×2, congé hors DIPE).
+check("les 13 modèles de son classeur, plus les 5 du 08/12/2026", MODELES_DEFAUT.length === 18, MODELES_DEFAUT.length);
 check("aucun code en double",
   new Set(MODELES_DEFAUT.map((m) => m.code)).size === MODELES_DEFAUT.length);
 check("quatre familles nommées", Object.keys(LIBELLE_FAMILLE).length === 4);
@@ -283,6 +284,29 @@ check("un acte ANNULÉ libère son numéro",
   !referenceDejaPrise([{ reference: "045/PP", annuleLe: "2026-12-08" }], "045/PP"));
 check("une saisie manuelle fait avancer la numérotation proposée",
   prochaineSequence(["045/PP/MC/DAF/NG/12-2026"], 2026) === 46);
+
+titre("Les quatre modèles du 08/12/2026");
+{
+  const collab = modele("ATT_COLLABORATION");
+  check("collaboration : aucune raison sociale en dur", !/POITIERS/i.test(collab.corps) && collab.corps.includes("{{raisonSociale}}"));
+  check("collaboration : l'identité du médecin est saisie (ce n'est pas un salarié)",
+    ["nom", "specialite", "numeroOrdre", "dateDebutCollaboration"].every((n) => collab.champs.find((c) => c.nom === n)?.source.de === "saisie"));
+  const sans = modele("CONGE_DIPE"), avec = modele("CONGE_DIPE_SUPPLEMENTAIRE");
+  check("congé DIPE : la version simple ne parle pas de congé supplémentaire", !/suppl/i.test(sans.corps));
+  check("congé DIPE : la version complète additionne principal + supplémentaire",
+    ["joursPrincipal", "joursSupplementaire", "joursTotal"].every((j) => jetonsDuCorps(avec.corps).includes(j)));
+  check("congé DIPE : même série de numéros que les autres actes DRH (son registre unique : 48, puis 51 en octobre)",
+    sans.formatReference === modele("CONTRAT_CDI").formatReference && avec.formatReference === sans.formatReference);
+  const pause = modele("CONGE_HORS_DIPE");
+  check("hors DIPE : le nombre de jours n'est pas figé à 18", jetonsDuCorps(pause.corps).includes("nbJours"));
+  check("hors DIPE : sa référence ne porte pas d'année", !pause.formatReference!.includes("{aaaa}"));
+}
+
+titre("Une référence sans année numérote en continu");
+check("sans année : 22 → 23, même d'une année sur l'autre", prochaineSequence(["22/CA/PP/DAF/DRH"], null) === 23);
+check("avec année : une référence d'une autre année est ignorée", prochaineSequence(["22/CA/PP/DAF/DRH/12-2025"], 2026) === 1);
+check("le format sans année se construit sans reste de gabarit",
+  construireReference("{n}/CA/PP/DAF/DRH", 23, "2026-12-08") === "023/CA/PP/DAF/DRH");
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); }
 else console.log("\nTous les tests passent.");

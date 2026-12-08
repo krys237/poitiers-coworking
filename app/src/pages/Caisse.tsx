@@ -27,6 +27,7 @@ import { Barres } from "@/components/app/barres";
 import { BoutonConfirmation } from "@/components/app/bouton-action";
 import { CelluleNombre, Champ, ChampNombre } from "@/components/app/champs";
 import { BoutonPersistance, useSaisiePersistante } from "@/components/app/saisie-persistante";
+import { BandeauBrouillonRestaure, useFormulaireConserve } from "@/components/app/brouillon-formulaire";
 import { SelecteurLignes, useLignesVisibles } from "@/components/app/lignes-visibles";
 import { SqueletteTableau } from "@/components/app/chargement";
 import { SelecteurPeriode } from "@/components/app/selecteur-periode";
@@ -84,6 +85,11 @@ export function Caisse() {
   const { verrouillee, Cadenas } = useVerrouSaisie(caisse);
 
   const [form, setForm] = React.useState<FormCaisse | null>(null);
+  // Brouillon conservé de la fenêtre de saisie (08/12/2026) : par société, mois et intervalle.
+  const brouillonForm = useFormulaireConserve(
+    form && entiteId ? `caisse:${entiteId}:${periode}:${form.ligneId ?? "nouveau"}` : null,
+    form, (v) => setForm(v),
+  );
   const fichierRef = React.useRef<HTMLInputElement>(null);
 
   const t = (caisse?.totaux ?? {}) as Record<string, number>;
@@ -184,6 +190,7 @@ export function Caisse() {
                 {persistant && (
                   <LigneSaisieCaisse
                     detailPostes={detailPostes}
+                    cleBrouillon={entiteId ? `caisse-ligne:${entiteId}:${periode}` : null}
                     onEnregistrer={async (l) => {
                       await enregistrerLigne({ entiteId: entiteIdTyped, periode, dateDebut: l.dateDebut, dateFin: l.dateFin, horaires: l.horaires || undefined, ...Object.fromEntries(COLS.map((k) => [k, Number(l[k]) || 0])) } as any);
                       toast.success("Intervalle ajouté", { description: `CA ${fcfa(chiffreAffaires(l))} — totaux du mois recalculés` });
@@ -256,6 +263,7 @@ export function Caisse() {
                 try {
                   await enregistrerLigne({ entiteId: entiteIdTyped, ligneId: (ligneId ?? undefined) as any, periode, dateDebut: l.dateDebut, dateFin: l.dateFin, horaires: l.horaires || undefined, ...Object.fromEntries(COLS.map((k) => [k, Number(l[k]) || 0])) } as any);
                   toast.success(ligneId ? "Intervalle mis à jour" : "Intervalle ajouté", { description: `CA ${fcfa(chiffreAffaires(l))} — totaux du mois recalculés` });
+                  brouillonForm.effacer();
                   setForm(null);
                 } catch (err) { toast.error("Enregistrement refusé", { description: messageErreur(err) }); }
               }}
@@ -264,6 +272,7 @@ export function Caisse() {
                 <DialogTitle>{form.ligneId ? "Modifier l'intervalle" : "Nouvel intervalle de caisse"}</DialogTitle>
                 <DialogDescription>{libellePeriode(periode)} · total espèces et chiffre d'affaires se calculent pendant la saisie.</DialogDescription>
               </DialogHeader>
+              <div className="mt-3"><BandeauBrouillonRestaure brouillon={brouillonForm} /></div>
               <div className="mt-4 flex flex-col gap-4">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   <Champ libelle="Du" requis>{(a) => <Input {...a} type="date" required value={form.dateDebut} onChange={(e) => setForm({ ...form, dateDebut: e.target.value })} />}</Champ>
@@ -304,9 +313,15 @@ export function Caisse() {
 
 const CELLULE_SAISIE = "bg-ocean-brume/40 align-middle";
 
-function LigneSaisieCaisse({ detailPostes, onEnregistrer }: { detailPostes: boolean; onEnregistrer: (l: LigneCaisse) => Promise<void> }) {
+function LigneSaisieCaisse({ detailPostes, cleBrouillon, onEnregistrer }: { detailPostes: boolean; cleBrouillon: string | null; onEnregistrer: (l: LigneCaisse) => Promise<void> }) {
   const vierge = (): LigneCaisse => { const { ligneId: _ignore, ...l } = CAISSE_VIDE(); return l; };
   const [l, setL] = React.useState<LigneCaisse>(vierge);
+  // Ligne de saisie permanente conservée (08/12/2026). Vide = ni dates, ni horaires, ni montant.
+  const brouillon = useFormulaireConserve(cleBrouillon, l, setL,
+    (x) => !x.dateDebut && !x.dateFin && !(x.horaires ?? "").trim() && COLS.every((c) => !Number(x[c])));
+  React.useEffect(() => {
+    if (brouillon.restaureLe) toast.info("Saisie non enregistrée restaurée dans la ligne de saisie", { description: "Entrée pour l'ajouter, Échap pour la vider." });
+  }, [brouillon.restaureLe]);
   const [enCours, setEnCours] = React.useState(false);
   const premier = React.useRef<HTMLInputElement>(null);
   const vider = () => { setL(vierge()); premier.current?.focus(); };

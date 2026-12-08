@@ -246,6 +246,38 @@ Fait à Douala, le {{date}}
 
 {{signataire}}`;
 
+/**
+ * Corps commun aux deux attestations de congés annuels DIPE (avec / sans congé supplémentaire),
+ * versées le 08/12/2026. Seule la phrase des jours diffère.
+ */
+const CORPS_CONGE = (phraseJours: string) => `Douala, le {{date}}
+
+Attestation de congés annuels
+
+Réf. {{reference}}
+
+Notre employé(e) Mme/Mlle/M. {{nom}} est mis(e) en congés annuels conformément à la législation du travail.
+
+Son congé prend effet à partir du {{dateDepart}}, la période de référence étant {{periodeReference}}. ${phraseJours}
+
+La reprise de service est prévue le {{dateReprise}}.
+
+Il/Elle perçoit ses droits selon les règles de calcul prévues par la législation en vigueur.
+
+En foi de quoi la présente attestation lui est délivrée pour servir et valoir ce que de droit.
+
+Pour la structure
+
+{{signataire}}`;
+const CHAMPS_CONGE: ChampActe[] = [
+  ch("dateDepart", "Départ en congé le", "date", { de: "saisie" }),
+  ch("periodeReference", "Période de référence", "texte", { de: "saisie" }, true, "Ex. : « 2025-2026 »"),
+];
+const CHAMPS_CONGE_FIN: ChampActe[] = [
+  ch("dateReprise", "Reprise de service le", "date", { de: "saisie" }),
+  LE_JOUR, SIGNATURE,
+];
+
 export const MODELES_DEFAUT: ModeleActe[] = [
   {
     code: "ATT_SALAIRE",
@@ -578,6 +610,103 @@ Fait à Douala, le {{date}}`,
       { cle: "responsableRH", libelle: "Responsable RH", qualite: "Responsable des Ressources Humaines" },
     ],
   },
+  // --- Quatre modèles versés par la RH le 08/12/2026 (dossier `modele/new`) -----------------
+  // Le cinquième fichier du dossier, « ATTESTATION DE CONGES » (exemples remplis de 2024), est
+  // remplacé par les deux versions DIPE ci-dessous : arbitrage du propriétaire, même jour.
+  {
+    // Pour un médecin exerçant EN CLIENTÈLE : ce n'est pas un salarié, d'où la saisie libre de
+    // son identité. « POLYCLINIQUE DE POITIERS » du Word devient la raison sociale de la société
+    // émettrice — rien n'est écrit en dur pour une seconde société.
+    code: "ATT_COLLABORATION",
+    libelle: "Attestation de collaboration (médecin en clientèle)",
+    famille: "attestation",
+    ordre: 42,
+    formatReference: "{n}/PP/MC/DAF/DRH/{mm}-{aaaa}",
+    corps: `Douala, le {{date}}
+
+ATTESTATION DE COLLABORATION
+
+Réf. {{reference}}
+
+Nous soussignés, {{raisonSociale}}, attestons par la présente que Dr {{nom}}, Médecin {{specialite}}, légalement inscrit(e) à l'Ordre National des Médecins du Cameroun et enregistré(e) sous le N° {{numeroOrdre}}, exerce en clientèle dans notre structure depuis le {{dateDebutCollaboration}} à nos jours.
+
+En foi de quoi, la présente attestation lui est délivrée pour servir et valoir ce que de droit.
+
+Pour la Direction
+
+{{signataire}}`,
+    champs: [
+      ch("raisonSociale", "Raison sociale", "texte", { de: "entreprise", cle: "raisonSociale" }),
+      ch("nom", "Nom et prénoms du médecin", "texte", { de: "saisie" }),
+      ch("specialite", "Spécialité", "texte", { de: "saisie" }, true, "Ex. : « généraliste », « gynécologue »"),
+      ch("numeroOrdre", "N° d'inscription à l'Ordre", "texte", { de: "saisie" }),
+      ch("dateDebutCollaboration", "En clientèle depuis le", "date", { de: "saisie" }),
+      // « Pour la Direction » : signé AU NOM de la direction, par la RH comme les autres actes.
+      LE_JOUR, SIGNATURE,
+    ],
+  },
+  {
+    code: "CONGE_DIPE",
+    libelle: "Attestation de congés annuels (DIPE)",
+    famille: "attestation",
+    ordre: 43,
+    formatReference: "{n}/PP/DAF/DRH/{mm}-{aaaa}",
+    corps: CORPS_CONGE("Il/Elle bénéficie de {{joursTotal}} jours ouvrables."),
+    champs: [
+      DU_SALARIE.nom, ...CHAMPS_CONGE,
+      ch("joursTotal", "Jours ouvrables", "nombre", { de: "saisie" }),
+      ...CHAMPS_CONGE_FIN,
+    ],
+  },
+  {
+    code: "CONGE_DIPE_SUPPLEMENTAIRE",
+    libelle: "Attestation de congés annuels (DIPE) — avec congé supplémentaire",
+    famille: "attestation",
+    ordre: 44,
+    formatReference: "{n}/PP/DAF/DRH/{mm}-{aaaa}",
+    corps: CORPS_CONGE("Il/Elle bénéficie de {{joursPrincipal}} jours de congé principal + {{joursSupplementaire}} jours de congé supplémentaire, soit {{joursTotal}} jours ouvrables."),
+    champs: [
+      DU_SALARIE.nom, ...CHAMPS_CONGE,
+      ch("joursPrincipal", "Jours de congé principal", "nombre", { de: "saisie" }),
+      ch("joursSupplementaire", "Jours de congé supplémentaire", "nombre", { de: "saisie" }),
+      ch("joursTotal", "Total en jours ouvrables", "nombre", { de: "saisie" }),
+      ...CHAMPS_CONGE_FIN,
+    ],
+  },
+  {
+    // « Hors DIPE » : une PAUSE accordée à la demande du collaborateur, sous forme de lettre. Sa
+    // référence ne porte pas d'année (`22/CA/PP/DAF/DRH`) : la numérotation ne repart donc pas à
+    // 1 chaque année (voir `prochaineSequence`).
+    code: "CONGE_HORS_DIPE",
+    libelle: "Mise en congé hors DIPE (pause)",
+    famille: "notification",
+    ordre: 52,
+    formatReference: "{n}/CA/PP/DAF/DRH",
+    corps: `Douala, le {{date}}
+
+Mme/M. {{nom}}
+
+Nos Réf. {{reference}}
+
+Objet : Pause
+
+Mme/M. {{nom}},
+
+Suite à votre requête de faire une pause dans notre collaboration, nous accédons à votre demande en vous accordant {{nbJours}} jours à compter du {{dateDepart}}.
+
+Votre reprise est prévue le {{dateReprise}}.
+
+Bonne réception.
+
+{{signataire}}`,
+    champs: [
+      DU_SALARIE.nom,
+      ch("nbJours", "Nombre de jours accordés", "nombre", { de: "saisie" }, true, "Ex. : 18"),
+      ch("dateDepart", "À compter du", "date", { de: "saisie" }),
+      ch("dateReprise", "Reprise prévue le", "date", { de: "saisie" }),
+      LE_JOUR, SIGNATURE,
+    ],
+  },
   {
     code: "CONTRAT_CDD",
     libelle: "Contrat de travail à durée déterminée",
@@ -762,10 +891,11 @@ export function construireReference(format: string, sequence: number, date: stri
  * `commandes.ts` a connu ce défaut — après une suppression, compter les lignes réattribue une
  * référence déjà portée.
  */
-export function prochaineSequence(referencesExistantes: string[], annee: number): number {
+export function prochaineSequence(referencesExistantes: string[], annee: number | null): number {
   let max = 0;
   for (const r of referencesExistantes) {
-    if (!r.includes(String(annee))) continue;
+    // `annee` nulle : le format ne porte pas d'année (`{n}/CA/PP/DAF/DRH`), la série est continue.
+    if (annee !== null && !r.includes(String(annee))) continue;
     const m = r.match(/^(\d+)/);
     if (m) max = Math.max(max, parseInt(m[1], 10));
   }
