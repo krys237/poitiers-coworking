@@ -88,7 +88,10 @@ export function App() {
           element={
             <PortailAuth>
               <Routes>
-                <Route element={<Layout />}>
+                {/* La coquille elle-même sous barrière d'erreur (incident du 08/12/2026) : une requête
+                    du menu qui levait pendant le rendu démontait TOUTE l'application, juste après la
+                    connexion — un flash, puis plus rien, sans message. Désormais l'erreur s'affiche. */}
+                <Route element={<ErrorBoundary fallbackTitle="L'application n'a pas pu s'afficher"><Layout /></ErrorBoundary>}>
                   {ROUTES.map((r) => (
                     <Route
                       key={r.path}
