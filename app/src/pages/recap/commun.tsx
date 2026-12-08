@@ -270,6 +270,23 @@ export function useBrouillon(recap: RecapPaie, periode: string) {
     [periode, saisies, saisir, serveur, setBrouillon]
   );
 
+  /** Abandonne la saisie en attente d'UNE ligne : elle revient aux valeurs du serveur. */
+  const abandonner = React.useCallback((id: string) => {
+    window.clearTimeout(minuteries.current[id]);
+    setBrouillon((b) => {
+      if (!b[id]) return b;
+      const out = { ...b };
+      delete out[id];
+      return out;
+    });
+    setEtats((e) => {
+      const out = { ...e };
+      delete out[id];
+      return out;
+    });
+    setRestaurees((r) => r.filter((x) => x !== id));
+  }, [setBrouillon]);
+
   /** Enregistre toutes les lignes restaurées du navigateur. */
   const enregistrerRestaurees = React.useCallback(async () => {
     for (const id of restaurees) await enregistrer(id);
@@ -337,7 +354,10 @@ export function useBrouillon(recap: RecapPaie, periode: string) {
 
   return {
     val, valeurs, set, flush, enregistrer, modifie, modifieChamp, etat, cloture, reporteDe,
-    restaurees, enregistrerRestaurees, abandonnerRestaurees,
+    restaurees, enregistrerRestaurees, abandonnerRestaurees, abandonner,
+    /** Valeurs du serveur seules (saisie, sinon report, sinon défauts), sans le brouillon. */
+    valeursServeur: (id: string): Valeurs =>
+      Object.fromEntries(CHAMPS.map((c) => [c, serveur(id, c) ?? DEFAUT[c]])) as Valeurs,
   };
 }
 

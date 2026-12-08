@@ -39,11 +39,19 @@ function FicheSaisie({
 }) {
   // La saisie porte sur le COUPLE (employé, société) : chaque employeur verse sa propre part.
   const id = b.cle;
-  const [v, setV] = React.useState<Valeurs>(() => brouillon.valeurs(id));
+  const [v, setVLocal] = React.useState<Valeurs>(() => brouillon.valeurs(id));
+  // Chaque frappe du volet passe AUSSI par le brouillon partagé (08/12/2026), sans enregistrement
+  // automatique — le volet garde son bouton « Enregistrer ». C'est ce qui la conserve sur
+  // l'appareil : avant, elle ne vivait que dans l'état local du volet, et la recette a constaté
+  // que le brouillon ne fonctionnait qu'en mode « champs persistants ».
+  const setV = (nv: Valeurs) => {
+    for (const c of Object.keys(nv) as Champ[]) if (nv[c] !== v[c]) brouillon.set(id, c, nv[c], false);
+    setVLocal(nv);
+  };
   const [err, setErr] = React.useState<Partial<Record<Champ, string>>>({});
   const [enCours, setEnCours] = React.useState(false);
   // Nouvel employé sélectionné → on repart de ses valeurs.
-  React.useEffect(() => { setV(brouillon.valeurs(id)); setErr({}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { setVLocal(brouillon.valeurs(id)); setErr({}); }, [id, brouillon.restaurees.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const apercu = apercuBulletin(b, v, baremeClient(bareme));
   const d = b.details;
   // Les deux colonnes d'ancienneté (lot R10, A6) : `anciennete` est le TOTAL payé,
@@ -164,7 +172,18 @@ function FicheSaisie({
           <FileCheck2Icon className="h-3.5 w-3.5" /> Ouvrir le bulletin
         </Link>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => { setV(brouillon.valeurs(id)); setErr({}); }} disabled={cloture}>Annuler</Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              // Annuler abandonne la saisie en attente de la ligne : retour aux valeurs du serveur.
+              brouillon.abandonner(id);
+              setVLocal(brouillon.valeursServeur(id));
+              setErr({});
+            }}
+            disabled={cloture}
+          >
+            Annuler
+          </Button>
           <Button onClick={enregistrer} disabled={cloture || enCours}><CheckIcon /> Enregistrer la saisie</Button>
         </div>
       </div>

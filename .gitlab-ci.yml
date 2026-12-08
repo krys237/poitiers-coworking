@@ -71,6 +71,7 @@ test_job:
     - npm run test:document
     - npm run test:brouillon
     - npm run test:brouillonRecap
+    - npm run test:brouillonFormulaire
     # Outils et formats
     - npm run test:classeur
     - npm run test:csv

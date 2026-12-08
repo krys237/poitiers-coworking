@@ -1,4 +1,6 @@
 import { useState, useMemo, useRef, Fragment } from "react";
+import { BandeauBrouillonRestaure, useFormulaireConserve } from "@/components/app/brouillon-formulaire";
+import { effacerBrouillonFormulaire } from "@/lib/brouillonFormulaire";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -283,6 +285,22 @@ function CommandesContenu() {
     { ...LIGNE_VIDE },
   ]);
 
+  // Brouillons conservés (08/12/2026) : le bon en création, par société et type de commande, et
+  // le bon en cours de modification, par bon. Fermer sans enregistrer les CONSERVE.
+  const cleCreation = entiteId ? `commande:${entiteId}:${type}:nouvelle` : null;
+  const valeurCreation = useMemo(() => ({ f, lignes }), [f, lignes]);
+  const brouillonCreation = useFormulaireConserve(
+    ouvrirForm ? cleCreation : null, valeurCreation,
+    (v) => { setF(v.f); setLignes(v.lignes); },
+    (v) => !v.f.libelle.trim() && !v.f.fournisseurId && !v.f.demandeur.trim() && !v.f.service.trim()
+      && !v.f.commentaire.trim() && v.lignes.every((l) => !l.produit.trim()),
+  );
+  const valeurModif = useMemo(() => ({ f: fModif, lignes: lignesModif }), [fModif, lignesModif]);
+  const brouillonModif = useFormulaireConserve(
+    enModeEdition && sel ? `commande-modif:${sel}` : null, valeurModif,
+    (v) => { setFModif(v.f); setLignesModif(v.lignes); },
+  );
+
   const [motifRejet, setMotifRejet] = useState("");
   const [demandeRejet, setDemandeRejet] = useState(false);
   const [texteCommentaire, setTexteCommentaire] = useState("");
@@ -456,6 +474,8 @@ function CommandesContenu() {
         return l;
       });
 
+      // Un import CSV REMPLACE la saisie : l'ancien brouillon ne doit pas le recouvrir à l'ouverture.
+      if (cleCreation) effacerBrouillonFormulaire(cleCreation);
       setLignes(parsedAjuste);
       setOuvrirForm(true);
       toast.success(`${parsed.length} article(s) importé(s) du CSV`, {
@@ -499,6 +519,7 @@ function CommandesContenu() {
         description: `Montant total : ${fcfa(r.total)}. Enregistrée en préparation.`,
       });
 
+      brouillonCreation.effacer();
       setOuvrirForm(false);
       setLignes([{ ...LIGNE_VIDE }, { ...LIGNE_VIDE }, { ...LIGNE_VIDE }]);
       setF({ date: aujourdHui(), fournisseurId: "", libelle: "", demandeur: "", service: "", commentaire: "" });
@@ -595,6 +616,7 @@ function CommandesContenu() {
             : `Bon ${detail.reference} mis à jour avec succès (enregistré en préparation)`
         );
       }
+      brouillonModif.effacer();
       setEnModeEdition(false);
     } catch (err) {
       toast.error("Erreur lors de la modification", { description: messageErreur(err) });
@@ -611,6 +633,7 @@ function CommandesContenu() {
     try {
       await supprimer({ commandeId: detail._id });
       toast.success(`Bon ${detail.reference} supprimé avec succès`);
+      effacerBrouillonFormulaire(`commande-modif:${detail._id}`);
       setSel(null);
       setEnModeEdition(false);
     } catch (err) {
@@ -1197,6 +1220,7 @@ function CommandesContenu() {
 
           <CardContent className="p-4 sm:p-5 space-y-4">
             <form onSubmit={onCreerCommande} className="space-y-4">
+              <BandeauBrouillonRestaure brouillon={brouillonCreation} />
               {/* Métadonnées de commande */}
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 p-3.5 rounded-xl bg-papier/60 border border-filet">
                 <div>
@@ -1596,6 +1620,7 @@ function CommandesContenu() {
                                         </Flag>
                                       </div>
 
+                                      <BandeauBrouillonRestaure brouillon={brouillonModif} />
                                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                                         <div>
                                           <label className="text-2xs font-bold uppercase tracking-wider text-slate-700 block mb-1">
