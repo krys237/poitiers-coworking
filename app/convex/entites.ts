@@ -433,3 +433,60 @@ export const migrerEntites = internalMutation({
     };
   },
 });
+
+/**
+ * Configuration INITIALE des modules des sociétés existantes — opération ponctuelle du 08/12/2026.
+ *
+ * Pourquoi elle est nécessaire. `estGrandLivreConfigure` porte un repli TRANSITOIRE : tant qu'une
+ * société n'a pas de liste, il rend la décision d'avant le chantier (`code === "poitiers"`). Ce
+ * repli existe pour qu'aucun garde-fou ne soit desserré au déploiement — mais il doit disparaître,
+ * et il ne peut disparaître que lorsque chaque société de production porte sa liste.
+ *
+ * Patron de `financier.corrigerImputationVisa` : on vérifie la valeur ATTENDUE avant d'écrire.
+ *
+ * ⚠️ **Elle n'écrase JAMAIS une liste existante.** Une société déjà configurée est ignorée avec
+ * son motif : la configuration est une décision de la direction, pas quelque chose qu'une
+ * opération technique réécrit. Elle est donc rejouable sans risque.
+ *
+ * Ce que chaque société reçoit :
+ * - **POITIERS** : tous les modules de `rbac.MODULES`. Ce n'est pas un choix, c'est la
+ *   reproduction EXACTE de son comportement actuel — aujourd'hui l'absence de liste lui ouvre
+ *   tout. La matrice des droits continue de borner chaque personne.
+ * - **toute autre** : les seuls incompressibles. Elle devient « configurée à vide », donc ses
+ *   écrans sur mesure refusent poliment au lieu de présenter un formulaire de clinique — et la
+ *   direction coche ce dont elle a besoin. C'est la décision du propriétaire du 07/12.
+ */
+export const configurerModulesInitiaux = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    // La liste vient de `rbac.MODULES`, jamais d'une énumération recopiée ici : un module ajouté
+    // demain y entre tout seul.
+    const tous = normaliserModules(MODULES.map((m) => m.cle));
+    const minimal = normaliserModules([]);
+
+    const faites: { societe: string; modules: number; raison: string }[] = [];
+    const ignorees: { societe: string; raison: string }[] = [];
+
+    for (const e of await ctx.db.query("entites").collect()) {
+      if (e.modulesActifs !== undefined) {
+        ignorees.push({
+          societe: e.code,
+          raison: `déjà configurée (${e.modulesActifs.length} module(s)) — une décision de la direction ne se réécrit pas`,
+        });
+        continue;
+      }
+      const estPoitiers = e.code.trim().toLowerCase() === "poitiers";
+      const liste = estPoitiers ? tous : minimal;
+      await ctx.db.patch(e._id, { modulesActifs: liste });
+      faites.push({
+        societe: e.code,
+        modules: liste.length,
+        raison: estPoitiers
+          ? "tous les modules — reproduit à l'identique son comportement actuel"
+          : "incompressibles seuls — ses écrans sur mesure refuseront poliment jusqu'à configuration",
+      });
+    }
+
+    return { faites, ignorees, totalModulesDisponibles: tous.length };
+  },
+});
