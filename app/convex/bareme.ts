@@ -50,6 +50,7 @@ const valeursV = v.object({
   transportTaxable: v.optional(v.boolean()), atmpPlafonne: v.optional(v.boolean()),
   cfcPatronalEtFneSurBrut: v.optional(v.boolean()), seuilExoneration: v.optional(v.number()),
   primesProratisees: v.optional(v.boolean()), primesReportees: v.optional(v.boolean()),
+  mutuelleSurSalaireBase: v.optional(v.boolean()),
   groupeRisqueAtmp: v.optional(v.union(v.literal("A"), v.literal("B"), v.literal("C"))),
   tdlBareme: v.optional(v.array(v.object({ jusqua: v.union(v.number(), v.null()), montant: v.number() }))), ravBareme: v.optional(v.array(v.object({ jusqua: v.union(v.number(), v.null()), montant: v.number() }))),
   // Allocation de congé (lot R4) : absentes = les valeurs arbitrées du 05/11/2026.
@@ -83,6 +84,7 @@ export const upsert = mutation({
       transportTaxable: b.transportTaxable, atmpPlafonne: b.atmpPlafonne,
       cfcPatronalEtFneSurBrut: b.cfcPatronalEtFneSurBrut, seuilExoneration: b.seuilExoneration,
       primesProratisees: b.primesProratisees, primesReportees: b.primesReportees,
+      mutuelleSurSalaireBase: b.mutuelleSurSalaireBase,
       groupeRisqueAtmp: b.groupeRisqueAtmp,
       tdlBareme: b.tdlBareme, ravBareme: b.ravBareme,
       allocationPlafondMois: b.allocationPlafondMois,
@@ -271,5 +273,39 @@ export const activerReglesPrimes = internalMutation({
     });
     await journaliser(ctx, { auteurNom: "Agent de déploiement (CLI)", action: "bareme_version", cible: effectiveFrom, detail: source });
     return { fait: true, mode: "nouvelle version", id, effectiveFrom, tauxReprisDe: enVigueur.effectiveFrom };
+  },
+});
+
+/**
+ * Mutuelle calculée sur le SALAIRE DE BASE du mois à partir de `effectiveFrom` — arbitrage de la
+ * RH du 08/12/2026 (option B). Même mécanique que `activerReglesPrimes` : version existante à la
+ * date complétée si aucun mois n'est clôturé à partir de là, sinon nouvelle version aux taux
+ * recopiés. Les mois antérieurs gardent la mutuelle sur le Total 1. Idempotente.
+ *   npx convex run --prod bareme:activerMutuelleSurSalaireBase '{"effectiveFrom":"2026-12-01"}'
+ */
+export const activerMutuelleSurSalaireBase = internalMutation({
+  args: { effectiveFrom: v.string() },
+  handler: async (ctx, { effectiveFrom }) => {
+    if (!/^\d{4}-\d{2}-01$/.test(effectiveFrom))
+      return { fait: false, motif: "Date d'effet attendue au premier du mois, au format AAAA-MM-01." };
+    const premierMois = effectiveFrom.slice(0, 7);
+    const clotures = (await ctx.db.query("cloturesPaie").collect()).filter((c) => c.periode >= premierMois);
+    if (clotures.length)
+      return { fait: false, motif: `Mois déjà clôturé(s) à partir de ${premierMois} : ${[...new Set(clotures.map((c) => c.periode))].join(", ")}.` };
+    const versions = await ctx.db.query("baremes").withIndex("by_effective").order("desc").collect();
+    const aLaDate = versions.find((b) => b.effectiveFrom === effectiveFrom);
+    if (aLaDate) {
+      if (aLaDate.mutuelleSurSalaireBase) return { fait: false, motif: `La version du ${effectiveFrom} calcule déjà la mutuelle sur le salaire de base.` };
+      await ctx.db.patch(aLaDate._id, { mutuelleSurSalaireBase: true });
+      await journaliser(ctx, { auteurNom: "Agent de déploiement (CLI)", action: "bareme_version", cible: effectiveFrom, detail: "Mutuelle sur le salaire de base (arbitrage RH du 08/12/2026)" });
+      return { fait: true, mode: "version existante complétée", effectiveFrom };
+    }
+    const enVigueur = versions.find((b) => b.statut === "actif" && b.effectiveFrom <= effectiveFrom);
+    if (!enVigueur) return { fait: false, motif: `Aucune version active en vigueur au ${effectiveFrom}.` };
+    const { _id, _creationTime, ...taux } = enVigueur;
+    const source = `${enVigueur.source} — mutuelle sur le salaire de base (RH, 08/12/2026), taux repris de la version du ${enVigueur.effectiveFrom}`;
+    const id = await ctx.db.insert("baremes", { ...taux, mutuelleSurSalaireBase: true, effectiveFrom, source, controleLe: new Date().toISOString(), statut: "actif" });
+    await journaliser(ctx, { auteurNom: "Agent de déploiement (CLI)", action: "bareme_version", cible: effectiveFrom, detail: source });
+    return { fait: true, mode: "nouvelle version", id, effectiveFrom };
   },
 });

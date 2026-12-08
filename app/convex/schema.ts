@@ -416,6 +416,7 @@ export default defineSchema({
     // Règles des primes, demandées par la RH le 08/12/2026 (voir lib/paie.ts, `Bareme`).
     primesProratisees: v.optional(v.boolean()),         // primes de présence au prorata des jours
     primesReportees: v.optional(v.boolean()),           // primes reprises de la dernière saisie
+    mutuelleSurSalaireBase: v.optional(v.boolean()),    // mutuelle sur le salaire de base (RH, 08/12/2026)
     // Allocation de congé (lot R4) — arbitrages du 05/11/2026, portés par le barème daté.
     allocationPlafondMois: v.optional(v.number()),                 // 16 mois → 24 j de principal
     allocationMoisAvantPremierConge: v.optional(v.number()),       // 24 mois avant le 1er congé
