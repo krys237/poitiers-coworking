@@ -15,7 +15,7 @@
 
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
-import { requireDroit, requireEntiteSiFournie, droitsDuMembre } from "./lib/authz";
+import { getCurrentUser, requireDroit, requireEntiteSiFournie, droitsDuMembre } from "./lib/authz";
 import { journaliser } from "./lib/journal";
 import { notifier } from "./notifications";
 import {
@@ -141,9 +141,18 @@ export const liste = query({
 export const enAttente = query({
   args: { entiteId: v.optional(v.id("entites")) },
   handler: async (ctx, { entiteId }) => {
-    const me = await requireDroit(ctx, "/tickets");
+    // Un COMPTEUR affiché dans la coquille, pour tout le monde : il rend 0 et ne refuse jamais.
+    //
+    // Incident du 08/12/2026 : il exigeait `/tickets` par `requireDroit`. Pour le seul membre à qui
+    // ce module était retiré (OVONO CLEMENCE), la requête levait « Accès refusé » pendant le rendu
+    // de la coquille — hors de toute barrière d'erreur — et l'application entière disparaissait
+    // juste après la connexion, sur tous ses appareils. Ne rien révéler ne demande pas de refuser :
+    // sans le droit, le compteur vaut 0, exactement comme pour qui n'arbitre ni ne traite.
+    const me = await getCurrentUser(ctx);
+    if (!me || me.enAttente || !me.isActive) return 0;
     await requireEntiteSiFournie(ctx, entiteId);
     const droits = await droitsDuMembre(ctx, me);
+    if (!droits["/tickets"]?.voir) return 0;
     const arbitre = !!droits["/tickets/arbitrage"]?.faire;
     const traite = !!droits["/tickets/traitement"]?.faire;
     if (!arbitre && !traite) return 0;
