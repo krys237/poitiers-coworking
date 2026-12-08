@@ -74,7 +74,7 @@ export function Actes() {
     code
       ? { code, employeId: (employeId || undefined) as any, periode,
           societe: (societe || undefined) as any,
-          signataireCle: signataireCle || undefined }
+          signataireCle: signataireCle || undefined, entiteId: entiteIdTyped }
       : "skip",
   );
   const generer = useMutation(api.actes.generer);
@@ -269,6 +269,28 @@ export function Actes() {
                     {modele.champs.length - manquants.length}/{modele.champs.length} renseigné(s)
                   </span>
                 </h2>
+                {modele.formatReference ? (
+                  // La référence n'est pas un champ du modèle : elle est numérotée. Le numéro
+                  // proposé reste modifiable (08/12/2026), pour poursuivre la numérotation du
+                  // registre papier. Vidé, le champ reprend la numérotation automatique.
+                  <label className="grid gap-0.5 text-xs">
+                    <span className="flex items-center gap-1.5">
+                      Référence
+                      {!saisies.reference ? (
+                        <Flag variant="renseigne" size="xs">prochain numéro</Flag>
+                      ) : null}
+                    </span>
+                    <Input
+                      value={valeurs.reference ?? ""}
+                      aria-label="Référence"
+                      className="font-mono"
+                      onChange={(e) => setSaisies((s) => ({ ...s, reference: e.target.value }))}
+                    />
+                    <span className="text-[11px] text-encre-pale">
+                      Numéro proposé : {prepa?.valeurs?.reference ?? "…"}. Modifiable ; un numéro déjà porté par un acte délivré est refusé.
+                    </span>
+                  </label>
+                ) : null}
                 {modele.champs.map((c) => {
                   const propose = (prepa?.valeurs ?? {})[c.nom];
                   const valeur = valeurs[c.nom] ?? "";
@@ -358,7 +380,12 @@ export function Actes() {
                         code,
                         employeId: (employeId || undefined) as any,
                         periode: modele.champs.some((c) => c.source.de === "bulletin") ? periode : undefined,
-                        valeurs,
+                        // Le numéro proposé n'est envoyé que si la RH l'a modifié : sinon le serveur
+                        // le recalcule à la délivrance, avec la date de l'acte et sans risque qu'un
+                        // autre acte l'ait pris entretemps.
+                        valeurs: saisies.reference?.trim()
+                          ? valeurs
+                          : Object.fromEntries(Object.entries(valeurs).filter(([k]) => k !== "reference")),
                       })
                     }
                     succes={(r: any) => {

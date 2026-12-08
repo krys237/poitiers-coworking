@@ -2,7 +2,7 @@
 import {
   LIBELLE_FAMILLE, MARGE_HAUTE_ENTETE, MODELES_DEFAUT,
   champsManquants, construireReference, jetonsDuCorps, nettoyerPourPdf, paragraphesActe,
-  prochaineSequence, rendreActe, validerModele,
+  normaliserReference, prochaineSequence, referenceDejaPrise, rendreActe, validerModele,
 } from "../convex/lib/actes.ts";
 
 let echecs = 0;
@@ -15,7 +15,8 @@ const modele = (code: string) => MODELES_DEFAUT.find((m) => m.code === code)!;
 
 // ===========================================================================
 titre("Catalogue des modèles");
-check("les 13 modèles de son classeur", MODELES_DEFAUT.length === 13, MODELES_DEFAUT.length);
+// 13 modèles de son classeur + la version « non affilié CNPS » de l'attestation de présence (08/12/2026).
+check("les 13 modèles de son classeur, plus la présence non affiliée", MODELES_DEFAUT.length === 14, MODELES_DEFAUT.length);
 check("aucun code en double",
   new Set(MODELES_DEFAUT.map((m) => m.code)).size === MODELES_DEFAUT.length);
 check("quatre familles nommées", Object.keys(LIBELLE_FAMILLE).length === 4);
@@ -239,6 +240,49 @@ check("le signataire vient toujours des paramètres de l'entreprise, jamais de l
 check("la date du jour est automatique",
   MODELES_DEFAUT.filter((m) => m.champs.some((c) => c.nom === "date"))
     .every((m) => m.champs.find((c) => c.nom === "date")!.source.de === "aujourdhui"));
+
+// ===========================================================================
+titre("Attestation de présence : deux versions (08/12/2026)");
+{
+  const aff = modele("ATT_PRESENCE");
+  const non = modele("ATT_PRESENCE_NON_AFFILIE");
+  // Texte du modèle Word d'origine, recopié tel quel : `mettreAJourModelesPresence` refuse de
+  // toucher un modèle en base dont le corps diffère de celui du code.
+  const ORIGINE = `ATTESTATION DE PRÉSENCE EFFECTIVE AU SERVICE
+
+Réf. {{reference}}
+
+Je soussigné(e), {{signataire}}, atteste que Mme/Mlle/M. {{nom}}, matricule CNPS numéro {{matriculeCnps}}, est employé(e) dans notre structure depuis le {{dateEmbauche}}. Il/Elle exerce en qualité de {{fonction}}.
+
+En foi de quoi, la présente attestation lui est délivrée pour servir et valoir ce que de droit.
+
+Fait à Douala, le {{date}}
+
+{{signataire}}`;
+  check("la version affiliée garde le corps d'origine, au caractère près", aff.corps === ORIGINE);
+  check("la version affiliée exige le numéro CNPS",
+    aff.champs.find((c) => c.nom === "matriculeCnps")?.obligatoire === true);
+  check("la version non affiliée ne mentionne pas la CNPS", !/cnps/i.test(non.corps), non.corps);
+  check("… et ne déclare aucun champ CNPS", !non.champs.some((c) => /cnps/i.test(c.nom)));
+  check("… sans virgule orpheline après le nom",
+    rendreActe(non.corps, { nom: "X" }).includes("Mme/Mlle/M. X est employé(e)"));
+  check("… et porte la référence", jetonsDuCorps(non.corps).includes("reference"));
+  check("les deux versions partagent la même série de numéros", aff.formatReference === non.formatReference);
+  check("les libellés distinguent les deux versions",
+    /affilié CNPS/.test(aff.libelle) && /non affilié CNPS/.test(non.libelle));
+}
+
+titre("Référence saisie à la main");
+check("les espaces superflus sont retirés", normaliserReference("  045/PP/MC   DAF ") === "045/PP/MC DAF");
+check("une référence vide n'est jamais « prise »", !referenceDejaPrise([{ reference: "" }], "  "));
+check("une référence portée par un acte en cours est prise",
+  referenceDejaPrise([{ reference: "045/PP/MC/DAF/NG/12-2026" }], "045/PP/MC/DAF/NG/12-2026"));
+check("la comparaison ignore casse et espaces",
+  referenceDejaPrise([{ reference: "045/pp/mc/daf/ng/12-2026" }], " 045/PP/MC/DAF/NG/12-2026 "));
+check("un acte ANNULÉ libère son numéro",
+  !referenceDejaPrise([{ reference: "045/PP", annuleLe: "2026-12-08" }], "045/PP"));
+check("une saisie manuelle fait avancer la numérotation proposée",
+  prochaineSequence(["045/PP/MC/DAF/NG/12-2026"], 2026) === 46);
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); }
 else console.log("\nTous les tests passent.");

@@ -226,6 +226,26 @@ const MONTANTS_BULLETIN: ChampActe[] = [
 // Les modèles, repris mot à mot de ses fichiers Word
 // ---------------------------------------------------------------------------
 
+/**
+ * Corps commun aux deux attestations de présence. `mentionCnps` s'insère après le nom : la
+ * version affiliée y porte le numéro CNPS (virgules comprises), la version non affiliée rien.
+ *
+ * ⚠️ Le texte rendu pour `", matricule CNPS numéro {{matriculeCnps}},"` est, au caractère près,
+ * celui du modèle d'origine : `actes.mettreAJourModelesPresence` s'en sert pour vérifier que la
+ * RH n'a pas retouché le modèle en base avant de le mettre à jour.
+ */
+const CORPS_PRESENCE = (mentionCnps: string) => `ATTESTATION DE PRÉSENCE EFFECTIVE AU SERVICE
+
+Réf. {{reference}}
+
+Je soussigné(e), {{signataire}}, atteste que Mme/Mlle/M. {{nom}}${mentionCnps} est employé(e) dans notre structure depuis le {{dateEmbauche}}. Il/Elle exerce en qualité de {{fonction}}.
+
+En foi de quoi, la présente attestation lui est délivrée pour servir et valoir ce que de droit.
+
+Fait à Douala, le {{date}}
+
+{{signataire}}`;
+
 export const MODELES_DEFAUT: ModeleActe[] = [
   {
     code: "ATT_SALAIRE",
@@ -269,22 +289,32 @@ Douala, le {{date}}
   },
   {
     code: "ATT_PRESENCE",
-    libelle: "Attestation de présence effective au service",
+    libelle: "Attestation de présence effective au service — affilié CNPS",
     famille: "attestation",
     ordre: 20,
     formatReference: "{n}/PP/MC/DAF/NG/{mm}-{aaaa}",
-    corps: `ATTESTATION DE PRÉSENCE EFFECTIVE AU SERVICE
-
-Réf. {{reference}}
-
-Je soussigné(e), {{signataire}}, atteste que Mme/Mlle/M. {{nom}}, matricule CNPS numéro {{matriculeCnps}}, est employé(e) dans notre structure depuis le {{dateEmbauche}}. Il/Elle exerce en qualité de {{fonction}}.
-
-En foi de quoi, la présente attestation lui est délivrée pour servir et valoir ce que de droit.
-
-Fait à Douala, le {{date}}
-
-{{signataire}}`,
-    champs: [DU_SALARIE.nom, DU_SALARIE.cnps, DU_SALARIE.dateDebut, DU_SALARIE.fonction, LE_JOUR, SIGNATURE],
+    corps: CORPS_PRESENCE(", matricule CNPS numéro {{matriculeCnps}},"),
+    // Le numéro CNPS est OBLIGATOIRE ici : c'est toute la différence avec la version non affiliée.
+    // Le laisser facultatif délivrerait une attestation d'affiliation avec des pointillés à la
+    // place du numéro — la version non affiliée existe précisément pour ce cas.
+    champs: [
+      DU_SALARIE.nom, { ...DU_SALARIE.cnps, obligatoire: true }, DU_SALARIE.dateDebut,
+      DU_SALARIE.fonction, LE_JOUR, SIGNATURE,
+    ],
+  },
+  {
+    // Demandé le 08/12/2026 : même attestation pour un salarié NON affilié à la CNPS. Arbitrage du
+    // propriétaire : le texte est identique, sans la mention du numéro — rien n'y signale la
+    // non-affiliation. Même format de référence que la version affiliée, et donc la MÊME série
+    // de numéros (voir `actes.referencesDeLaSerie`) : deux versions d'un même acte ne doivent
+    // pas pouvoir porter le même numéro.
+    code: "ATT_PRESENCE_NON_AFFILIE",
+    libelle: "Attestation de présence effective au service — non affilié CNPS",
+    famille: "attestation",
+    ordre: 25,
+    formatReference: "{n}/PP/MC/DAF/NG/{mm}-{aaaa}",
+    corps: CORPS_PRESENCE(""),
+    champs: [DU_SALARIE.nom, DU_SALARIE.dateDebut, DU_SALARIE.fonction, LE_JOUR, SIGNATURE],
   },
   {
     code: "ATT_REPRISE",
@@ -740,4 +770,28 @@ export function prochaineSequence(referencesExistantes: string[], annee: number)
     if (m) max = Math.max(max, parseInt(m[1], 10));
   }
   return max + 1;
+}
+
+/**
+ * Référence saisie à la main (demande du 08/12/2026) : la RH peut remplacer le numéro proposé,
+ * typiquement pour poursuivre la numérotation de son registre Word. On ne retouche que les
+ * espaces — le format lui appartient.
+ */
+export const normaliserReference = (s: string | undefined | null) =>
+  (s ?? "").trim().replace(/\s+/g, " ");
+
+/**
+ * Une référence est déjà prise si un acte NON ANNULÉ de la même série la porte. La comparaison
+ * ignore la casse et les espaces. Un acte annulé libère son numéro : annuler puis redélivrer sous
+ * le même numéro est le geste normal après une erreur de saisie.
+ */
+export function referenceDejaPrise(
+  existants: { reference?: string | null; annuleLe?: string | null }[],
+  reference: string,
+): boolean {
+  const cle = normaliserReference(reference).toLowerCase();
+  if (!cle) return false;
+  return existants.some(
+    (a) => !a.annuleLe && normaliserReference(a.reference).toLowerCase() === cle,
+  );
 }
