@@ -1,6 +1,6 @@
 // Test de sanité du moteur de paie (sans framework) : `npm run test:paie`.
 // Hors du dossier convex/ : Convex bundle tout ce dossier comme fonctions serveur.
-import { computeBulletin, computeIrpp, BAREME_DEFAUT, TDL_BAREME, RAV_BAREME, baremeInf } from "../convex/lib/paie.ts";
+import { computeBulletin, computeIrpp, BAREME_DEFAUT, TDL_BAREME, RAV_BAREME, baremeInf, CORRECTIONS_R2, correctionsR2Manquantes } from "../convex/lib/paie.ts";
 import type { SaisieMois } from "../convex/lib/paie.ts";
 
 let echecs = 0;
@@ -72,6 +72,25 @@ check("TDL/RAV désactivées → 0", sans.details.tdl === 0 && sans.details.rav 
 check("barème forfaitaire : bornes", baremeInf(TDL_BAREME, 61999) === 0 && baremeInf(TDL_BAREME, 62000) === 250 && baremeInf(RAV_BAREME, 5_000_000) === 13000);
 check("TDL plafonnée à 2 500 (C5)", baremeInf(TDL_BAREME, 500001) === 2500 && baremeInf(TDL_BAREME, 9_000_000) === 2500);
 check("RAV exonérée en deçà de 62 000 (C10)", baremeInf(RAV_BAREME, 61999) === 0 && baremeInf(RAV_BAREME, 62000) === 750);
+
+// --- Corrections R2 : une version de barème d'avant le 20/10/2026 ne les porte pas (08/12/2026) ---
+{
+  // Le barème de production tel que relevé le 08/12/2026 : aucun des quatre interrupteurs.
+  const ancien = { ...BAREME_DEFAUT, transportTaxable: undefined, atmpPlafonne: undefined,
+    cfcPatronalEtFneSurBrut: undefined, seuilExoneration: undefined };
+  check("R2 : les quatre corrections sont détectées absentes d'un barème ancien",
+    correctionsR2Manquantes(ancien).length === 4, correctionsR2Manquantes(ancien));
+  check("R2 : aucune ne manque au barème par défaut", correctionsR2Manquantes(BAREME_DEFAUT).length === 0);
+  check("R2 : le transport est taxable dans les corrections", CORRECTIONS_R2.transportTaxable === true);
+  const avant = computeBulletin(150000, { ...vide, transport: 20000 }, ancien as any);
+  const apres = computeBulletin(150000, { ...vide, transport: 20000 }, { ...ancien, ...CORRECTIONS_R2 } as any);
+  check("R2 : sans correction, le transport sort de l'assiette taxable",
+    apres.details.assiettes.taxable - avant.details.assiettes.taxable === 20000,
+    [avant.details.assiettes.taxable, apres.details.assiettes.taxable]);
+  check("R2 : avec ou sans correction, le transport reste NON cotisable",
+    avant.details.assiettes.cotisable === 150000 && apres.details.assiettes.cotisable === 150000,
+    [avant.details.assiettes.cotisable, apres.details.assiettes.cotisable]);
+}
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); }
 else console.log("\nTous les tests passent.");

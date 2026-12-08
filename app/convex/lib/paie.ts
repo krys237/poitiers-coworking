@@ -479,3 +479,26 @@ export const BAREME_DEFAUT: Bareme = {
   allocationMoisAvantPremierConge: 24,    // R-3c, tranché le 05/11/2026
   allocationConventionFraction: "jours_du_mois", // R-5 : retenu par défaut, à confirmer
 };
+
+/**
+ * Les quatre corrections du lot R2, tranchées le 20/10/2026, telles que `BAREME_DEFAUT` les porte.
+ * Une version de barème créée avant ce lot ne les porte pas, et `baremeFromDoc` la rejoue alors
+ * avec le comportement d'avant : transport détaxé, AT/MP plafonné, CFC patronal et FNE hors brut,
+ * aucun seuil d'exonération.
+ *
+ * Constaté le 08/12/2026 : la PRODUCTION calculait encore ainsi, sur son unique version du
+ * 01/07/2016, alors que la recette portait les corrections.
+ */
+export const CORRECTIONS_R2 = {
+  transportTaxable: BAREME_DEFAUT.transportTaxable,
+  atmpPlafonne: BAREME_DEFAUT.atmpPlafonne,
+  cfcPatronalEtFneSurBrut: BAREME_DEFAUT.cfcPatronalEtFneSurBrut,
+  seuilExoneration: BAREME_DEFAUT.seuilExoneration,
+} as const;
+
+/** Les corrections R2 qu'une version de barème n'applique pas (absentes ou différentes). */
+export function correctionsR2Manquantes(b: Partial<Record<keyof typeof CORRECTIONS_R2, unknown>>) {
+  return (Object.keys(CORRECTIONS_R2) as (keyof typeof CORRECTIONS_R2)[]).filter(
+    (k) => b[k] !== CORRECTIONS_R2[k],
+  );
+}

@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { requireDroit } from "./lib/authz";
 import { journaliser } from "./lib/journal";
-import { BAREME_DEFAUT, validerTranches } from "./lib/paie";
+import { BAREME_DEFAUT, CORRECTIONS_R2, correctionsR2Manquantes, validerTranches } from "./lib/paie";
 import { vueRH as vueRHPure } from "./lib/vueRH";
 import { baremeFromDoc, baremePourPeriode } from "./lib/calculBulletins";
 import { rubriquesPourPeriode } from "./rubriques";
@@ -186,5 +186,45 @@ export const vueRH = query({
       },
       ...vueRHPure(bareme, rubriques, exemple),
     };
+  },
+});
+
+/**
+ * Ouvre une NOUVELLE version de barème qui applique les corrections du lot R2, avec les taux de la
+ * version en vigueur à cette date. Créé le 08/12/2026 : la production calculait encore sans ces
+ * corrections, le transport notamment hors de l'assiette taxable.
+ *
+ * Une version nouvelle plutôt qu'une correction de l'existante : c'est la règle du barème daté.
+ * Les mois antérieurs à `effectiveFrom` se recalculent exactement comme avant — comme ils ont été
+ * payés. Date d'effet retenue par le propriétaire : 01/12/2026.
+ *
+ * Refuse et motive : date mal formée ou hors début de mois, aucune version en vigueur, version
+ * déjà ouverte à cette date. Ne fait rien si la version en vigueur applique déjà les quatre
+ * corrections (cas de la recette). Les taux ne sont pas touchés : ils sont recopiés.
+ *   npx convex run --prod bareme:ouvrirVersionCorrectionsR2 '{"effectiveFrom":"2026-12-01"}'
+ */
+export const ouvrirVersionCorrectionsR2 = internalMutation({
+  args: { effectiveFrom: v.string() },
+  handler: async (ctx, { effectiveFrom }) => {
+    if (!/^\d{4}-\d{2}-01$/.test(effectiveFrom))
+      return { fait: false, motif: "Date d'effet attendue au premier du mois, au format AAAA-MM-01." };
+    const versions = await ctx.db.query("baremes").withIndex("by_effective").order("desc").collect();
+    if (versions.some((b) => b.effectiveFrom === effectiveFrom))
+      return { fait: false, motif: `Une version existe déjà au ${effectiveFrom} : rien n'est écrasé.` };
+    const enVigueur = versions.find((b) => b.statut === "actif" && b.effectiveFrom <= effectiveFrom);
+    if (!enVigueur) return { fait: false, motif: `Aucune version active en vigueur au ${effectiveFrom}.` };
+
+    const manquantes = correctionsR2Manquantes(enVigueur);
+    if (!manquantes.length)
+      return { fait: false, motif: `La version du ${enVigueur.effectiveFrom} applique déjà les quatre corrections : rien à faire.` };
+
+    const { _id, _creationTime, ...taux } = enVigueur;
+    const source = `${enVigueur.source} — corrections R2 du 20/10/2026 (${manquantes.join(", ")}), taux repris de la version du ${enVigueur.effectiveFrom}`;
+    const id = await ctx.db.insert("baremes", {
+      ...taux, ...CORRECTIONS_R2,
+      effectiveFrom, source, controleLe: new Date().toISOString(), statut: "actif",
+    });
+    await journaliser(ctx, { auteurNom: "Agent de déploiement (CLI)", action: "bareme_version", cible: effectiveFrom, detail: source });
+    return { fait: true, id, effectiveFrom, tauxReprisDe: enVigueur.effectiveFrom, correctionsAppliquees: manquantes };
   },
 });
