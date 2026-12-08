@@ -12,6 +12,8 @@ import { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { MODULES, MODULE_PAR_CLE, type Droits } from "../../convex/rbac";
+import { moduleOuvertSurEntite } from "../../convex/lib/modulesEntite";
+import { useEntite } from "@/app/EntiteActive";
 import { useMe } from "./useMe";
 import { Login } from "./Login";
 import { MotDePasseObligatoire } from "./MotDePasseObligatoire";
@@ -56,6 +58,25 @@ function Refuse({ module }: { module: string }) {
       <p>
         {libelle ? `Le module « ${libelle} »` : "Ce module"} ne vous est pas ouvert. Si vous pensez devoir y accéder,
         demandez au Directeur Général de vous l'accorder (Paramètres → Rôles & accès).
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Accès refusé parce que le module est FERMÉ sur la société active — pas un problème de droits
+ * de la personne, un problème de configuration de la société. Un refus qui ne dit pas sa cause
+ * fait chercher au mauvais endroit : sans ce message distinct, « Membres & accès » et « Sociétés »
+ * seraient confondus alors qu'ils ne se corrigent pas au même endroit.
+ */
+function RefuseModuleFerme({ module, entiteNom }: { module: string; entiteNom?: string }) {
+  const libelle = MODULE_PAR_CLE[module]?.libelle;
+  return (
+    <div className="auth-refus">
+      <h1>Accès refusé</h1>
+      <p>
+        {libelle ? `Le module « ${libelle} »` : "Ce module"} n'est pas activé pour {entiteNom ?? "cette société"}.
+        Un Directeur Général peut l'ouvrir depuis Paramètres → Sociétés.
       </p>
     </div>
   );
@@ -118,12 +139,17 @@ export function PortailAuth({ children }: { children: ReactNode }) {
  */
 export function Guard({ perm, children }: { perm: string; children: ReactNode }) {
   const me = useMe();
+  const { modulesActifs, nom } = useEntite();
   // `PortailAuth` a déjà traité les cas « chargement » et « non connecté » en amont ;
   // ce garde-fou couvre le cas où la session tombe pendant la navigation.
   if (me === undefined) return <Patiente message="Chargement…" />;
   if (me === null) return <Login />;
   const d = me.droits?.[perm];
   if (!d?.voir) return <Refuse module={perm} />;
+  // Confort d'écran seulement : le refus qui compte est celui du serveur, sur chaque requête
+  // scopée par entité (travail d'un autre agent). Ici, on évite juste qu'un écran retiré du
+  // menu reste atteignable par son URL.
+  if (!moduleOuvertSurEntite(modulesActifs, perm)) return <RefuseModuleFerme module={perm} entiteNom={nom} />;
   const lectureSeule = !d.faire && !!MODULE_PAR_CLE[perm]?.faire;
   return <>{lectureSeule && <DroitsPartiels module={perm} droits={me.droits ?? {}} />}{children}</>;
 }

@@ -16,7 +16,7 @@ type Ctx = QueryCtx | MutationCtx;
 async function verifierGrandLivre(ctx: Ctx, entiteId: Id<"entites"> | undefined) {
   if (!entiteId) return { configure: true as const, entiteNom: undefined };
   const entite = await ctx.db.get(entiteId);
-  if (entite && estGrandLivreConfigure(entite.code)) return { configure: true as const, entiteNom: entite.nom };
+  if (entite && estGrandLivreConfigure(entite.modulesActifs, entite.code)) return { configure: true as const, entiteNom: entite.nom };
   return { configure: false as const, entiteNom: entite?.nom ?? "cette société" };
 }
 

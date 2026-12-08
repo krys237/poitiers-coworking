@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet } from "react-router-dom";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import { Role } from "../../convex/rbac";
+import { Role, type Cellule } from "../../convex/rbac";
 import { Header } from "./Header";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FournisseurEntite, useEntite } from "@/app/EntiteActive";
+import { droitsDansEntite } from "../../convex/lib/modulesEntite";
 import { BandeauEntite } from "@/components/app/bandeau-entite";
 import { InvitationPush } from "@/components/app/invitation-push";
 import { useMe } from "../auth/useMe";
@@ -155,6 +156,14 @@ function SidebarContent({
   // Ce qui attend une décision de MA part sur les tickets (N5). La requête rend 0 pour qui
   // n'arbitre ni ne traite : la pastille ne s'affiche donc que chez les deux destinataires.
   const ticketsEnAttente = useQuery(api.tickets.enAttente, {}) ?? 0;
+  // INTERSECTION, jamais une substitution : la société dit ce qui existe chez elle, les droits
+  // disent ce que CE membre y fait. Un module fermé sur la société disparaît du menu même pour
+  // le Directeur Général ; un droit grand ouvert ne fait réapparaître aucun module fermé.
+  const { modulesActifs } = useEntite();
+  const droits = useMemo(
+    () => droitsDansEntite<Cellule>(me?.droits ?? {}, modulesActifs),
+    [me?.droits, modulesActifs],
+  );
   return (
     <div className="relative flex h-full flex-col justify-between bg-gradient-to-b from-blue-600 via-[#0077b6] to-[#0077b6] text-slate-800 overflow-hidden border-r border-blue-700/30">
       {/*
@@ -207,7 +216,7 @@ function SidebarContent({
         <div className="flex-1 overflow-y-auto px-3 py-3.5">
           <nav className="space-y-4">
             {NAV.map((g) => {
-              const items = g.items.filter((i) => !!me?.droits?.[i.perm]?.voir);
+              const items = g.items.filter((i) => !!droits?.[i.perm]?.voir);
               if (!items.length) return null;
               return (
                 <div key={g.grp} className="space-y-1">
@@ -325,7 +334,13 @@ function RailLateral({
   signOut: () => Promise<unknown>;
   onDeplier: () => void;
 }) {
-  const items = NAV.flatMap((g) => g.items).filter((i) => !!me?.droits?.[i.perm]?.voir);
+  // Même intersection que la barre dépliée (`SidebarContent`) : voir ce commentaire plus haut.
+  const { modulesActifs } = useEntite();
+  const droits = useMemo(
+    () => droitsDansEntite<Cellule>(me?.droits ?? {}, modulesActifs),
+    [me?.droits, modulesActifs],
+  );
+  const items = NAV.flatMap((g) => g.items).filter((i) => !!droits?.[i.perm]?.voir);
   const ticketsEnAttente = useQuery(api.tickets.enAttente, {}) ?? 0;
   return (
     <div className="relative flex h-full flex-col justify-between overflow-hidden border-r border-blue-700/30 bg-gradient-to-b from-blue-600 via-[#0077b6] to-[#0077b6]">

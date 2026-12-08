@@ -10,7 +10,7 @@
 import * as React from "react";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
-import { Columns3Icon, DownloadIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import { Building2Icon, Columns3Icon, DownloadIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useEntite } from "@/app/EntiteActive";
@@ -33,6 +33,7 @@ import { SelecteurPeriode } from "@/components/app/selecteur-periode";
 import { useVerrouSaisie } from "@/components/app/verrou-saisie";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow, TableVide } from "@/components/ui/table";
 
@@ -95,6 +96,25 @@ export function Caisse() {
       toast.success(`${r.importees} ligne(s) de caisse importée(s)`, { description: libellePeriode(periode) });
     } catch (e) { toast.error("Import refusé", { description: messageErreur(e) }); }
   };
+
+  if (caisse?.nonConfigure) {
+    const nomAffiche = caisse.entiteNom ?? "cette société";
+    return (
+      <div className="space-y-4">
+        <Card className="border-amber-300/80 bg-amber-50/60">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base text-amber-950">
+              <Building2Icon className="h-5 w-5 text-amber-700" />
+              Caisse du mois — {nomAffiche}
+            </CardTitle>
+            <CardDescription className="text-amber-900">
+              La caisse n&apos;est pas configurée pour <strong>{nomAffiche}</strong>. Ses postes dépendent du métier de la société — à activer dans Paramètres → Sociétés.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
