@@ -7,15 +7,16 @@
 // Les modèles vivent en BASE et non dans le code : elle doit pouvoir corriger une formulation
 // sans nous. `lib/actes.MODELES_DEFAUT` ne sert qu'à l'amorçage.
 
-import { query, mutation } from "./_generated/server";
+import { query, mutation, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
 import { bulletinsPourPeriode } from "./lib/calculBulletins";
 import { salaireDeBase } from "./lib/paie";
 import { identitePourSociete, societePrincipale } from "./lib/societes";
 import {
-  MODELES_DEFAUT, champsManquants, construireReference, prochaineSequence,
-  rendreActe, validerModele, type ChampActe, type ModeleActe,
+  MODELES_DEFAUT, champsManquants, construireReference, normaliserReference, prochaineSequence,
+  referenceDejaPrise, rendreActe, validerModele, type ChampActe, type ModeleActe,
 } from "./lib/actes";
 
 // Même convention que les autres modules Convex du projet.
@@ -54,20 +55,55 @@ export const initialiserModeles = mutation({
       if (deja.has(m.code)) continue;
       const erreurs = validerModele(m);
       if (erreurs.length) throw new Error(`Modèle ${m.code} incohérent : ${erreurs.join(" ")}`);
-      await ctx.db.insert("modelesActes", {
-        code: m.code, libelle: m.libelle, famille: m.famille, corps: m.corps,
-        champs: m.champs.map((c) => ({
-          nom: c.nom, libelle: c.libelle, type: c.type, obligatoire: c.obligatoire,
-          source: { de: c.source.de, cle: (c.source as any).cle },
-          aide: c.aide,
-        })),
-        formatReference: m.formatReference, ordre: m.ordre, actif: true,
-      });
+      await ctx.db.insert("modelesActes", versLigne(m));
       ajoutes++;
     }
     return { ajoutes, dejaPresents: deja.size };
   },
 });
+
+/** Un modèle du catalogue, tel qu'il se range dans `modelesActes`. */
+function versLigne(m: ModeleActe) {
+  return {
+    code: m.code, libelle: m.libelle, famille: m.famille, corps: m.corps,
+    champs: champsVersLigne(m.champs),
+    formatReference: m.formatReference, ordre: m.ordre, actif: true,
+  };
+}
+const champsVersLigne = (champs: ChampActe[]) =>
+  champs.map((c) => ({
+    nom: c.nom, libelle: c.libelle, type: c.type, obligatoire: c.obligatoire,
+    source: { de: c.source.de, cle: (c.source as any).cle },
+    aide: c.aide,
+  }));
+
+/**
+ * Les actes de la SÉRIE de numérotation d'un modèle : tous ceux dont le modèle partage le même
+ * format de référence, dans la société quand elle est connue.
+ *
+ * Avant le 08/12/2026 la série était celle du seul modèle. Les deux attestations de présence
+ * (affilié / non affilié) partagent `{n}/PP/MC/DAF/NG/…` : compter par modèle leur aurait
+ * attribué à toutes deux `001/PP/MC/DAF/NG/12-2026`.
+ */
+async function referencesDeLaSerie(ctx: any, format: string, entiteId?: Id<"entites">) {
+  const codes = new Set(MODELES_DEFAUT.filter((m) => m.formatReference === format).map((m) => m.code));
+  for (const m of await ctx.db.query("modelesActes").collect())
+    if (m.formatReference === format) codes.add(m.code);
+  const actes = entiteId
+    ? await ctx.db.query("actes").withIndex("by_entite_date", (q: any) => q.eq("entiteId", entiteId)).collect()
+    : (await Promise.all([...codes].map((code) =>
+        ctx.db.query("actes").withIndex("by_modele", (q: any) => q.eq("modeleCode", code)).collect()))).flat();
+  return (actes as any[])
+    .filter((a) => codes.has(a.modeleCode) && a.reference)
+    .map((a) => ({ reference: a.reference as string, annuleLe: (a.annuleLe ?? null) as string | null }));
+}
+
+const referenceProposee = async (ctx: any, format: string, date: string, entiteId?: Id<"entites">) =>
+  construireReference(
+    format,
+    prochaineSequence((await referencesDeLaSerie(ctx, format, entiteId)).map((a) => a.reference), +date.slice(0, 4)),
+    date,
+  );
 
 async function modeleDe(ctx: any, code: string): Promise<ModeleActe> {
   const enBase = await ctx.db.query("modelesActes").withIndex("by_code", (q: any) => q.eq("code", code)).unique();
@@ -93,9 +129,12 @@ export const preparer = query({
      * le défaut du modèle Word.
      */
     signataireCle: v.optional(v.string()),
+    // Société de l'écran : la série de numérotation est propre à chaque société.
+    entiteId: v.optional(v.id("entites")),
   },
-  handler: async (ctx, { code, employeId, periode, societe, signataireCle }) => {
+  handler: async (ctx, { code, employeId, periode, societe, signataireCle, entiteId }) => {
     await requireDroit(ctx, "/employes");
+    await requireEntiteSiFournie(ctx, entiteId);
     const modele = await modeleDe(ctx, code);
     const parametres = await ctx.db.query("parametresEntreprise").first();
     const employe = employeId ? await ctx.db.get(employeId) : null;
@@ -185,6 +224,12 @@ export const preparer = query({
         : String(brut);
     }
 
+    // Référence PROPOSÉE (08/12/2026) : le prochain numéro de la série, affiché dans un champ que la
+    // RH peut remplacer. Calculée pour aujourd'hui ; si elle n'y touche pas, `generer` la
+    // recalcule à la délivrance, avec la date de l'acte.
+    if (modele.formatReference)
+      valeurs.reference = await referenceProposee(ctx, modele.formatReference, aujourdHui(), entiteId);
+
     // Un contrat sans numéro de registre du commerce sort avec des pointillés à la place de
     // l'identification légale de l'employeur. Ça se dit AVANT la délivrance, pas après.
     const identiteIncomplete = modele.champs.some(
@@ -233,17 +278,19 @@ export const generer = mutation({
       : aujourdHui();
 
     // Référence AVANT le rendu : le corps peut porter {{reference}}.
+    // Saisie par la RH → elle prime, à condition de ne pas être déjà portée par un acte en cours
+    // de la même série. Absente → le prochain numéro, calculé ici et non repris de l'écran :
+    // c'est la mutation, transactionnelle, qui garantit qu'aucun autre acte ne l'a pris entretemps.
     let reference: string | undefined;
     if (modele.formatReference) {
-      const annee = +date.slice(0, 4);
-      const existantes = (
-        entiteId
-          ? (await ctx.db.query("actes").withIndex("by_entite_date", (q) => q.eq("entiteId", entiteId)).collect()).filter((a) => a.modeleCode === code)
-          : await ctx.db.query("actes").withIndex("by_modele", (q) => q.eq("modeleCode", code)).collect()
-      )
-        .map((a) => a.reference ?? "")
-        .filter(Boolean);
-      reference = construireReference(modele.formatReference, prochaineSequence(existantes, annee), date);
+      const saisie = normaliserReference(valeurs.reference);
+      if (saisie) {
+        if (referenceDejaPrise(await referencesDeLaSerie(ctx, modele.formatReference, entiteId), saisie))
+          throw new Error(`La référence ${saisie} est déjà portée par un acte délivré. Choisissez-en une autre, ou annulez d'abord l'acte qui la porte.`);
+        reference = saisie;
+      } else {
+        reference = await referenceProposee(ctx, modele.formatReference, date, entiteId);
+      }
     }
     const completes = reference ? { ...valeurs, reference } : valeurs;
 
@@ -325,5 +372,53 @@ export const pourPdf = query({
       reference: a.reference ?? null,
       annuleLe: a.annuleLe ?? null,
     };
+  },
+});
+
+/**
+ * Porte en base les deux attestations de présence (08/12/2026). Les modèles vivent en base dès
+ * qu'ils y ont été chargés — c'est le cas en recette et en production — si bien qu'une
+ * modification du catalogue du code n'y arrive jamais seule.
+ *
+ *  1. `ATT_PRESENCE` devient la version « affilié CNPS » : nouveau libellé, numéro CNPS
+ *     obligatoire. Le corps ne change pas. Mise à jour REFUSÉE si le corps en base n'est plus
+ *     celui d'origine : ce serait écraser une formulation corrigée par la RH.
+ *  2. `ATT_PRESENCE_NON_AFFILIE` est ajouté s'il manque.
+ *
+ * Idempotente, et rend le compte rendu de ce qu'elle a fait et refusé. Ne fait rien sur une base
+ * sans modèles : le catalogue du code y fait déjà foi.
+ *   npx convex run --prod actes:mettreAJourModelesPresence
+ */
+export const mettreAJourModelesPresence = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const compteRendu: string[] = [];
+    const enBase = await ctx.db.query("modelesActes").collect();
+    if (!enBase.length) return { compteRendu: ["Aucun modèle en base : le catalogue du code fait foi, rien à faire."] };
+
+    const affilie = MODELES_DEFAUT.find((m) => m.code === "ATT_PRESENCE")!;
+    const nonAffilie = MODELES_DEFAUT.find((m) => m.code === "ATT_PRESENCE_NON_AFFILIE")!;
+
+    const actuel = enBase.find((m) => m.code === "ATT_PRESENCE");
+    if (!actuel) {
+      compteRendu.push("ATT_PRESENCE absent de la base : non recréé (la RH l'a peut-être retiré).");
+    } else if (actuel.libelle === affilie.libelle) {
+      compteRendu.push("ATT_PRESENCE déjà à jour.");
+    } else if (actuel.corps !== affilie.corps) {
+      compteRendu.push("ATT_PRESENCE REFUSÉ : son corps en base diffère du modèle d'origine — formulation retouchée, à reprendre à la main.");
+    } else {
+      await ctx.db.patch(actuel._id, { libelle: affilie.libelle, champs: champsVersLigne(affilie.champs) });
+      compteRendu.push(`ATT_PRESENCE renommé « ${affilie.libelle} », numéro CNPS rendu obligatoire.`);
+    }
+
+    if (enBase.some((m) => m.code === nonAffilie.code)) {
+      compteRendu.push(`${nonAffilie.code} déjà présent.`);
+    } else {
+      const erreurs = validerModele(nonAffilie);
+      if (erreurs.length) throw new Error(`Modèle ${nonAffilie.code} incohérent : ${erreurs.join(" ")}`);
+      await ctx.db.insert("modelesActes", versLigne(nonAffilie));
+      compteRendu.push(`${nonAffilie.code} ajouté.`);
+    }
+    return { compteRendu };
   },
 });
