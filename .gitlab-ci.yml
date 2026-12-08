@@ -26,6 +26,7 @@ test_job:
     - npx tsc --noEmit -p convex/tsconfig.json
     # Paie et fiscalité
     - npm run test:paie
+    - npm run test:report
     - npm run test:assiettes
     - npm run test:dipe
     - npm run test:societes
@@ -69,6 +70,7 @@ test_job:
     - npm run test:scopeEntite
     - npm run test:document
     - npm run test:brouillon
+    - npm run test:brouillonRecap
     # Outils et formats
     - npm run test:classeur
     - npm run test:csv

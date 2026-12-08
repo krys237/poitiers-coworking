@@ -21,7 +21,7 @@ import { Montant } from "@/components/app/montant";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow, TableVide } from "@/components/ui/table";
 import {
   type Brouillon, type BulletinLigne, type Champ, type FiltreRecap, type RecapPaie, type Valeurs, LIBELLE, UNITE,
-  BarreFiltre, BarreRecap, LegendeRecap, N, PastilleSociete, TuilesRecap, aideAnciennete, apercuBulletin, baremeClient, ficheDe, totaux, validerValeurs,
+  BadgeReport, BarreFiltre, BarreRecap, LegendeRecap, absencesUtilisees, N, PastilleSociete, TuilesRecap, aideAnciennete, apercuBulletin, baremeClient, ficheDe, totaux, validerValeurs,
 } from "./commun";
 
 const GROUPES: { titre: string; champs: Champ[]; colonnes: string }[] = [
@@ -108,7 +108,7 @@ function FicheSaisie({
                   />
                 </>
               )}
-              {g.champs.filter((c) => c !== "joursTravailles").map((c) => (
+              {g.champs.filter((c) => c !== "joursTravailles" && (c !== "absences" || absencesUtilisees(recap) || v.absences > 0)).map((c) => (
                 <ChampNombre
                   key={c}
                   libelle={LIBELLE[c]}
@@ -232,6 +232,7 @@ export function RecapSynthese({
                         <div className="flex items-center gap-1.5 whitespace-nowrap text-2xs text-encre-pale">
                           <span className="max-w-[14rem] truncate">{b.fonction ?? "—"}</span>
                           {brouillon.etat(id) === "enregistre" && <span className="text-emerald-700">Enregistré ✓</span>}
+                          <BadgeReport de={brouillon.reporteDe(id)} />
                         </div>
                       </TableCell>
                       <TableCell numerique className="font-mono text-xs">{brouillon.val(id, "joursTravailles")}</TableCell>

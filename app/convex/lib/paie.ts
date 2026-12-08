@@ -95,6 +95,21 @@ export interface Bareme {
   ravBareme?: TrancheForfait[];
   /** Catalogue de rubriques applicable à la période (déf. `RUBRIQUES_DEFAUT`). */
   rubriques?: Rubrique[];
+
+  // --- Règles des primes, demandées par la RH le 08/12/2026 (absentes = comportement d'avant) ---
+  /**
+   * Les primes des rubriques `proratisable` (transport, assiduité, logement, salissure, panier,
+   * lait) sont payées au prorata des jours travaillés : `montant mensuel × jours / joursBase`,
+   * jamais au-delà du montant mensuel. La RH saisit toujours le montant PLEIN ; le bulletin porte
+   * le plein en base et le proratisé en gain. Ses mots : « oui tant que l'employé fait un mois
+   * entier ; en cas de congé annuel ou maladie ça change au prorata ».
+   */
+  primesProratisees?: boolean;
+  /**
+   * Un couple (employé, société) sans saisie pour le mois reprend les primes de sa dernière saisie
+   * (voir `lib/reportPrimes`). Porté par le barème DATÉ : un mois antérieur garde son calcul.
+   */
+  primesReportees?: boolean;
 }
 
 export interface SaisieMois {
@@ -178,6 +193,8 @@ export interface DetailsBulletin {
   assiettes?: Assiettes;
   /** Vrai si le salarié est sous le plancher d'exonération des retenues salariales. */
   exonereSalarial?: boolean;
+  /** Présent quand des primes ont été proratisées : `jours` travaillés sur `base` jours. */
+  prorataPrimes?: { jours: number; base: number };
 }
 
 export interface Bulletin {
@@ -279,8 +296,26 @@ export function computeBulletin(salaireBaseRef: number, s: SaisieMois, b: Bareme
   // 2. Gains — liste fixe (toujours présente, même à zéro) + lignes libres du registre.
   const primesRegistre = (extras.primes ?? []).map((p) => ({ libelle: p.libelle, montant: Math.round(p.montant) })).filter((p) => p.montant);
   const primesLibres = primesRegistre.reduce((t, p) => t + p.montant, 0);
-  const autresRubriques = extras.rubriques ?? {};
-  const primes = s.primesVariables + s.transport + s.primeAssiduite + s.indemniteLogement + primesLibres
+
+  // Prorata des primes de présence (08/12/2026) — voir `Bareme.primesProratisees`. La liste des
+  // primes concernées est celle du CATALOGUE (`proratisable`), pas une liste en dur : une rubrique
+  // personnalisée en base suit son propre drapeau.
+  const facteurPrime = b.primesProratisees
+    ? Math.min(1, Math.max(0, (s.joursTravailles || 0) / joursBase))
+    : 1;
+  const proratisable = new Set(rubriques.filter((r) => r.proratisable).map((r) => r.code));
+  const auProrata = (code: string, montant: number) => {
+    const m = Math.round(montant || 0);
+    return facteurPrime < 1 && proratisable.has(code) ? Math.round(m * facteurPrime) : m;
+  };
+  const transport = auProrata("66121", s.transport);
+  const primeAssiduite = auProrata("66122", s.primeAssiduite);
+  const indemniteLogement = auProrata("6631", s.indemniteLogement);
+  const autresPleins = extras.rubriques ?? {};
+  const autresRubriques: Record<string, number> = Object.fromEntries(
+    Object.entries(autresPleins).map(([code, m]) => [code, auProrata(code, m)]),
+  );
+  const primes = s.primesVariables + transport + primeAssiduite + indemniteLogement + primesLibres
     + Object.values(autresRubriques).reduce((t, m) => t + Math.round(m || 0), 0);
   // ⚠️ `ancienneteSeparee` est l'AUGMENTATION de l'ancienneté de l'année, affichée pour mémoire :
   // elle n'entre PAS dans le Total 1. Le montant qui compte est le global, porté par `anciennete`
@@ -299,16 +334,18 @@ export function computeBulletin(salaireBaseRef: number, s: SaisieMois, b: Bareme
     { code: "66116", libelle: "Ancienneté", base: 0, gain: s.anciennete },
     { code: "66117", libelle: "Augmentation d'ancienneté (indicatif)", base: 0, gain: ancienneteSeparee },
     { code: "6613", libelle: "Congés payés", base: 0, gain: indemniteConges },
-    { code: "66121", libelle: "Prime de transport", base: s.transport, gain: s.transport },
-    { code: "66122", libelle: "Prime d'assiduité", base: s.primeAssiduite, gain: s.primeAssiduite },
-    { code: "6631", libelle: "Indemnité de logement", base: s.indemniteLogement, gain: s.indemniteLogement },
+    // `base` = montant mensuel plein saisi, `gain` = montant payé (proratisé le cas échéant).
+    { code: "66121", libelle: "Prime de transport", base: s.transport, gain: transport },
+    { code: "66122", libelle: "Prime d'assiduité", base: s.primeAssiduite, gain: primeAssiduite },
+    { code: "6631", libelle: "Indemnité de logement", base: s.indemniteLogement, gain: indemniteLogement },
     { code: "66125", libelle: "Primes fixes", base: 0, gain: s.primesVariables },
     ...Object.entries(autresRubriques)
       .filter(([, m]) => Math.round(m || 0))
       .map(([code, m]) => ({
         code,
         libelle: rubriques.find((r) => r.code === code)?.libelle ?? code,
-        base: 0,
+        // Le plein en base seulement s'il a été proratisé : sinon la ligne reste telle qu'avant.
+        base: Math.round(m) !== Math.round(autresPleins[code] || 0) ? Math.round(autresPleins[code] || 0) : 0,
         gain: Math.round(m),
       })),
     ...primesRegistre.map((p) => ({ code: "PRIME", libelle: p.libelle, base: 0, gain: p.montant })),
@@ -321,9 +358,9 @@ export function computeBulletin(salaireBaseRef: number, s: SaisieMois, b: Bareme
     "66116": s.anciennete,
     "66117": ancienneteSeparee,
     "6613": indemniteConges,
-    "66121": s.transport,
-    "66122": s.primeAssiduite,
-    "6631": s.indemniteLogement,
+    "66121": transport,
+    "66122": primeAssiduite,
+    "6631": indemniteLogement,
     "66125": s.primesVariables,
     ...autresRubriques,
   };
@@ -442,6 +479,7 @@ export function computeBulletin(salaireBaseRef: number, s: SaisieMois, b: Bareme
       primes, heuresSup: s.heuresSup, anciennete: s.anciennete, ancienneteSeparee,
       total1, total2, brutTaxable, baseCnps, mutuelle, acompteImpotsCnps, chargesSalariales, chargesPatronales,
       irpp, cac, tdl, rav, cnpsSalarie, assiettes, exonereSalarial,
+      ...(facteurPrime < 1 ? { prorataPrimes: { jours: s.joursTravailles, base: joursBase } } : {}),
     },
   };
 }
@@ -475,6 +513,8 @@ export const BAREME_DEFAUT: Bareme = {
   atmpPlafonne: false,             // C3 : la loi ne plafonne pas l'assiette AT/MP
   cfcPatronalEtFneSurBrut: true,   // C4
   seuilExoneration: 62000,         // C6, tranché le 20/10/2026
+  primesProratisees: true,         // demandé par la RH le 08/12/2026
+  primesReportees: true,           // demandé par la RH le 08/12/2026
   allocationPlafondMois: 16,              // R-3b, tranché le 05/11/2026 (16 et non 15)
   allocationMoisAvantPremierConge: 24,    // R-3c, tranché le 05/11/2026
   allocationConventionFraction: "jours_du_mois", // R-5 : retenu par défaut, à confirmer
@@ -501,4 +541,31 @@ export function correctionsR2Manquantes(b: Partial<Record<keyof typeof CORRECTIO
   return (Object.keys(CORRECTIONS_R2) as (keyof typeof CORRECTIONS_R2)[]).filter(
     (k) => b[k] !== CORRECTIONS_R2[k],
   );
+}
+
+/**
+ * Projection d'un document `baremes` vers l'entrée du moteur — UNIQUE, pour le serveur
+ * (`calculBulletins.baremeFromDoc`) comme pour l'aperçu de l'écran (`recap/commun.baremeClient`).
+ *
+ * Jusqu'au 08/12/2026 l'écran avait sa propre copie, qui avait oublié les corrections R2 : la
+ * fenêtre de saisie détaillée affichait un aperçu calculé transport détaxé, AT/MP plafonné, sans
+ * seuil d'exonération — un net différent de celui que le serveur enregistrait.
+ *
+ * Les champs optionnels sont laissés tels quels, y compris absents : une version de barème
+ * antérieure rejoue ainsi exactement le calcul de son époque.
+ */
+export function baremeDepuisDocument(b: any): Bareme {
+  return {
+    plafondCnps: b.plafondCnps, tauxPvidSal: b.tauxPvidSal, tauxPvidPat: b.tauxPvidPat,
+    tauxPf: b.tauxPf, tauxAtmp: b.tauxAtmp, tauxCfcSal: b.tauxCfcSal, tauxCfcPat: b.tauxCfcPat,
+    tauxFne: b.tauxFne, abattementIrppPct: b.abattementIrppPct, tauxCac: b.tauxCac,
+    irppBrackets: b.irppBrackets,
+    abattementIrppAnnuel: b.abattementIrppAnnuel ?? 500000, tdlActif: b.tdlActif ?? true, ravActif: b.ravActif ?? true,
+    transportTaxable: b.transportTaxable, atmpPlafonne: b.atmpPlafonne,
+    cfcPatronalEtFneSurBrut: b.cfcPatronalEtFneSurBrut, seuilExoneration: b.seuilExoneration,
+    groupeRisqueAtmp: b.groupeRisqueAtmp,
+    tdlBareme: b.tdlBareme, ravBareme: b.ravBareme,
+    primesProratisees: b.primesProratisees, primesReportees: b.primesReportees,
+    ...(b.rubriques ? { rubriques: b.rubriques } : {}),
+  };
 }

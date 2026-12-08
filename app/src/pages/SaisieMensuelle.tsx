@@ -16,7 +16,7 @@ import { UsersIcon } from "lucide-react";
 import { periodeCourante } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { BoutonPersistance, useSaisiePersistante } from "@/components/app/saisie-persistante";
-import { useBrouillon, useFiltreRecap, useRecapPaie } from "./recap/commun";
+import { BandeauxRecap, useBrouillon, useFiltreRecap, useRecapPaie } from "./recap/commun";
 import { FicheEmploye } from "@/components/app/fiche-employe";
 import { RecapToutVisible } from "./recap/RecapToutVisible";
 import { RecapSynthese } from "./recap/RecapSynthese";
@@ -38,9 +38,14 @@ export function SaisieMensuelle() {
     </>
   );
 
-  return persistant ? (
-    <RecapToutVisible periode={periode} onPeriode={setPeriode} recap={recap} brouillon={brouillon} filtre={filtre} actif actions={actions} />
-  ) : (
-    <RecapSynthese periode={periode} onPeriode={setPeriode} recap={recap} brouillon={brouillon} filtre={filtre} actions={actions} />
+  return (
+    <div className="space-y-3">
+      <BandeauxRecap recap={recap} brouillon={brouillon} />
+      {persistant ? (
+        <RecapToutVisible periode={periode} onPeriode={setPeriode} recap={recap} brouillon={brouillon} filtre={filtre} actif actions={actions} />
+      ) : (
+        <RecapSynthese periode={periode} onPeriode={setPeriode} recap={recap} brouillon={brouillon} filtre={filtre} actions={actions} />
+      )}
+    </div>
   );
 }

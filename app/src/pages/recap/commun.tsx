@@ -20,7 +20,8 @@ import { api } from "../../../convex/_generated/api";
 import { useEntite } from "@/app/EntiteActive";
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { BulletinPeriode } from "../../../convex/lib/calculBulletins";
-import { computeBulletin, type Bareme, type Bulletin, type SaisieMois } from "../../../convex/lib/paie";
+import { baremeDepuisDocument, computeBulletin, type Bareme, type Bulletin, type SaisieMois } from "../../../convex/lib/paie";
+import { subitLesRetenues } from "../../../convex/lib/societes";
 import { rubriquesDeLaSaisie } from "../../../convex/lib/rubriques";
 import { allocationConge } from "../../../convex/lib/allocationConge";
 import { bornesPeriode, joursDuMois } from "../../../convex/lib/periode";
@@ -36,6 +37,7 @@ import { BoutonConfirmation } from "@/components/app/bouton-action";
 import { GrilleTuiles, Tuile } from "@/components/app/tuile";
 import { Montant } from "@/components/app/montant";
 import type { EmployeFiche } from "@/components/app/fiche-employe";
+import { ecrireBrouillonRecap, lireBrouillonRecap } from "@/lib/brouillonRecap";
 
 // --- Champs de saisie du mois -------------------------------------------------
 
@@ -162,27 +164,62 @@ export type EtatLigne = "modifie" | "enregistrement" | "enregistre";
  * l'exécute tout de suite (sortie de champ, fermeture d'un dialogue).
  */
 export function useBrouillon(recap: RecapPaie, periode: string) {
-  const { saisies, saisir, cloture } = recap;
-  const [brouillon, setBrouillon] = React.useState<Record<string, Partial<Valeurs>>>({});
+  const { saisies, saisir, cloture, bulletins } = recap;
+  const { entiteId } = useEntite();
+  // Le brouillon est attaché à SA clé (société + période) : au changement de mois, l'ancien ne
+  // peut ni s'afficher ni s'écrire sous la clé du nouveau, même le temps d'un rendu.
+  const cleCourante = `${entiteId ?? ""}|${periode}`;
+  const [porte, setPorte] = React.useState<{ cle: string; lignes: Record<string, Partial<Valeurs>> }>({ cle: "", lignes: {} });
+  const brouillon = porte.cle === cleCourante ? porte.lignes : {};
+  const setBrouillon = React.useCallback(
+    (f: (b: Record<string, Partial<Valeurs>>) => Record<string, Partial<Valeurs>>) =>
+      setPorte((p) => ({ cle: cleCourante, lignes: f(p.cle === cleCourante ? p.lignes : {}) })),
+    [cleCourante],
+  );
   const [etats, setEtats] = React.useState<Record<string, EtatLigne>>({});
+  /** Lignes restaurées du navigateur au chargement, en attente d'une décision de la RH. */
+  const [restaurees, setRestaurees] = React.useState<string[]>([]);
   const brouillonRef = React.useRef(brouillon);
   brouillonRef.current = brouillon;
   const minuteries = React.useRef<Record<string, number>>({});
 
+  // Changement de société ou de période : on repart du brouillon conservé dans le navigateur
+  // pour CETTE clé, s'il y en a un — présenté, jamais renvoyé au serveur en silence.
   React.useEffect(() => {
-    setBrouillon({});
-    setEtats({});
     for (const t of Object.values(minuteries.current)) window.clearTimeout(t);
     minuteries.current = {};
-  }, [periode]);
+    const garde = entiteId ? lireBrouillonRecap(entiteId, periode) : null;
+    const lignes = (garde?.lignes ?? {}) as Record<string, Partial<Valeurs>>;
+    setPorte({ cle: cleCourante, lignes });
+    setEtats(Object.fromEntries(Object.keys(lignes).map((id) => [id, "modifie" as EtatLigne])));
+    setRestaurees(Object.keys(lignes));
+  }, [cleCourante, entiteId, periode]);
 
-  const val = React.useCallback(
-    (id: string, c: Champ): number =>
-      brouillon[id]?.[c] ?? (saisies?.[id] as Partial<Valeurs> | undefined)?.[c] ?? DEFAUT[c],
-    [brouillon, saisies]
+  // Toute frappe est conservée dans le navigateur tant qu'elle n'est pas enregistrée.
+  React.useEffect(() => {
+    if (!entiteId || porte.cle !== cleCourante) return;
+    ecrireBrouillonRecap(entiteId, periode, porte.lignes as Record<string, Record<string, number>>);
+  }, [porte, cleCourante, entiteId, periode]);
+
+  // Primes reprises du dernier mois saisi (08/12/2026) : le serveur les a déjà comptées dans le
+  // bulletin ; l'écran part des mêmes valeurs pour afficher ce qui a été calculé.
+  const reports = React.useMemo(
+    () => Object.fromEntries(bulletins.filter((b) => b.report).map((b) => [b.cle, b.report!.valeurs])) as Record<string, Partial<Valeurs>>,
+    [bulletins],
   );
 
-  /** Valeurs complètes d'un couple (employé, société) : brouillon + saisie serveur + défauts. */
+  const serveur = React.useCallback(
+    (id: string, c: Champ): number | undefined =>
+      (saisies?.[id] as Partial<Valeurs> | undefined)?.[c] ?? (saisies?.[id] ? undefined : reports[id]?.[c]),
+    [saisies, reports],
+  );
+
+  const val = React.useCallback(
+    (id: string, c: Champ): number => brouillon[id]?.[c] ?? serveur(id, c) ?? DEFAUT[c],
+    [brouillon, serveur]
+  );
+
+  /** Valeurs complètes d'un couple (employé, société) : brouillon + saisie serveur + report + défauts. */
   const valeurs = React.useCallback(
     (id: string): Valeurs => Object.fromEntries(CHAMPS.map((c) => [c, val(id, c)])) as Valeurs,
     [val]
@@ -193,8 +230,10 @@ export function useBrouillon(recap: RecapPaie, periode: string) {
       window.clearTimeout(minuteries.current[id]);
       const courant = { ...(brouillonRef.current[id] ?? {}), ...(patch ?? {}) };
       if (Object.keys(courant).length === 0) return;
+      // La ligne ENTIÈRE est enregistrée, primes reportées comprises : modifier une case d'une
+      // ligne reportée la transforme en saisie ordinaire, sans perdre les autres primes.
       const base = Object.fromEntries(
-        CHAMPS.map((c) => [c, courant[c] ?? (saisies?.[id] as Partial<Valeurs> | undefined)?.[c] ?? DEFAUT[c]])
+        CHAMPS.map((c) => [c, courant[c] ?? serveur(id, c) ?? DEFAUT[c]])
       ) as Valeurs;
       setEtats((e) => ({ ...e, [id]: "enregistrement" }));
       try {
@@ -218,15 +257,38 @@ export function useBrouillon(recap: RecapPaie, periode: string) {
           else delete out[id];
           return out;
         });
+        setRestaurees((r) => r.filter((x) => x !== id));
         setEtats((e) => ({ ...e, [id]: "enregistre" }));
         window.setTimeout(() => setEtats((e) => (e[id] === "enregistre" ? { ...e, [id]: undefined as any } : e)), 2500);
       } catch (err) {
         setEtats((e) => ({ ...e, [id]: "modifie" }));
-        toast.error("La saisie n'a pas été enregistrée", { description: messageErreur(err) });
+        toast.error("La saisie n'a pas été enregistrée", {
+          description: `${messageErreur(err)} — elle reste conservée sur cet appareil.`,
+        });
       }
     },
-    [periode, saisies, saisir]
+    [periode, saisies, saisir, serveur, setBrouillon]
   );
+
+  /** Enregistre toutes les lignes restaurées du navigateur. */
+  const enregistrerRestaurees = React.useCallback(async () => {
+    for (const id of restaurees) await enregistrer(id);
+  }, [restaurees, enregistrer]);
+
+  /** Abandonne les lignes restaurées : on revient aux valeurs du serveur. */
+  const abandonnerRestaurees = React.useCallback(() => {
+    setBrouillon((b) => {
+      const out = { ...b };
+      for (const id of restaurees) delete out[id];
+      return out;
+    });
+    setEtats((e) => {
+      const out = { ...e };
+      for (const id of restaurees) delete out[id];
+      return out;
+    });
+    setRestaurees([]);
+  }, [restaurees, setBrouillon]);
 
   const set = React.useCallback(
     (id: string, c: Champ, v: number, auto = true) => {
@@ -242,7 +304,7 @@ export function useBrouillon(recap: RecapPaie, periode: string) {
         minuteries.current[id] = window.setTimeout(() => void enregistrer(id), 800);
       }
     },
-    [cloture, enregistrer]
+    [cloture, enregistrer, setBrouillon]
   );
 
   const flush = React.useCallback((id: string) => void enregistrer(id), [enregistrer]);
@@ -267,7 +329,16 @@ export function useBrouillon(recap: RecapPaie, periode: string) {
   );
   const etat = React.useCallback((id: string): EtatLigne | undefined => etats[id], [etats]);
 
-  return { val, valeurs, set, flush, enregistrer, modifie, modifieChamp, etat, cloture };
+  /** Le mois de la saisie reprise pour ce couple, s'il n'a pas encore de saisie propre. */
+  const reporteDe = React.useCallback(
+    (id: string): string | null => (saisies?.[id] ? null : bulletins.find((b) => b.cle === id)?.report?.de ?? null),
+    [saisies, bulletins],
+  );
+
+  return {
+    val, valeurs, set, flush, enregistrer, modifie, modifieChamp, etat, cloture, reporteDe,
+    restaurees, enregistrerRestaurees, abandonnerRestaurees,
+  };
 }
 
 export type Brouillon = ReturnType<typeof useBrouillon>;
@@ -276,14 +347,9 @@ export type Brouillon = ReturnType<typeof useBrouillon>;
 
 /** Projection du document `baremes` vers l'entrée du moteur (même mapping que le serveur). */
 export function baremeClient(b: any): Bareme | null {
-  if (!b) return null;
-  return {
-    plafondCnps: b.plafondCnps, tauxPvidSal: b.tauxPvidSal, tauxPvidPat: b.tauxPvidPat,
-    tauxPf: b.tauxPf, tauxAtmp: b.tauxAtmp, tauxCfcSal: b.tauxCfcSal, tauxCfcPat: b.tauxCfcPat,
-    tauxFne: b.tauxFne, abattementIrppPct: b.abattementIrppPct, tauxCac: b.tauxCac,
-    irppBrackets: b.irppBrackets,
-    abattementIrppAnnuel: b.abattementIrppAnnuel ?? 500000, tdlActif: b.tdlActif ?? true, ravActif: b.ravActif ?? true,
-  };
+  // Même projection que le serveur (`lib/paie.baremeDepuisDocument`). L'ancienne copie locale
+  // avait perdu les corrections R2 : l'aperçu de la fenêtre de saisie calculait un autre net.
+  return b ? baremeDepuisDocument(b) : null;
 }
 
 /**
@@ -320,6 +386,9 @@ export function apercuBulletin(b: BulletinLigne, v: Valeurs, bareme: Bareme | nu
     charges: b.cotisations.filter((l) => l.code === "RETENUE").map((l) => ({ libelle: l.libelle, montant: l.retenue })),
     rubriques: rubriquesDeLaSaisie(v as unknown as Record<string, unknown>),
     ...(alloc ? { allocationConge: alloc.montant } : {}),
+    // SESAME et SOFINA déduisent elles-mêmes : comme au serveur, leur aperçu ne porte que le net.
+    // L'aperçu l'oubliait et affichait des retenues que le bulletin n'a pas.
+    ...(subitLesRetenues(b.societe as any) ? {} : { sansRetenues: true as const }),
   };
   try {
     return computeBulletin(b.salaireBase, s, bareme, extras);
@@ -646,6 +715,69 @@ export function BarreFiltre({ filtre, className }: { filtre: FiltreRecap; classN
           </SelectContent>
         </Select>
       </label>
+    </div>
+  );
+}
+
+// --- Absences, report des primes, brouillon restauré (08/12/2026) -------------------
+
+/**
+ * La colonne « Absences » (un MONTANT retiré du net) est retirée à la demande de la RH : le
+ * salaire se calcule déjà sur les jours travaillés. Elle ne réapparaît que pour un mois où elle
+ * porte encore un montant — sinon ce montant serait déduit sans être visible nulle part.
+ */
+export function absencesUtilisees(recap: RecapPaie): boolean {
+  return Object.values(recap.saisies ?? {}).some((s: any) => (s?.absences ?? 0) > 0);
+}
+
+/** « Reporté de novembre » : la ligne n'a pas encore de saisie propre ce mois-ci. */
+export function BadgeReport({ de }: { de: string | null }) {
+  if (!de) return null;
+  return (
+    <span
+      className="rounded-sm bg-sceau-clair px-1 text-[10px] font-medium text-ocean-profond"
+      title={`Primes reprises de la saisie de ${libellePeriode(de)}. Modifiez une case pour les confirmer ou les changer.`}
+    >
+      reporté de {libellePeriode(de).split(" ")[0]}
+    </span>
+  );
+}
+
+/** Bandeaux d'information en tête du récapitulatif. */
+export function BandeauxRecap({ recap, brouillon }: { recap: RecapPaie; brouillon: Brouillon }) {
+  const reportees = recap.bulletins.filter((b) => brouillon.reporteDe(b.cle)).length;
+  const prorata = !!(recap.bareme as any)?.primesProratisees;
+  const n = brouillon.restaurees.length;
+  if (!n && !reportees && !prorata) return null;
+  return (
+    <div className="space-y-2 print:hidden">
+      {n ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-ocre bg-ocre-clair/40 px-4 py-2.5 text-sm">
+          <span className="flex-1">
+            <strong>{n} ligne{n > 1 ? "s" : ""} non enregistrée{n > 1 ? "s" : ""}</strong> retrouvée{n > 1 ? "s" : ""} sur
+            cet appareil (surlignée{n > 1 ? "s" : ""} en ocre). Vérifiez-les, puis enregistrez-les ou abandonnez-les.
+          </span>
+          <Button size="sm" onClick={() => void brouillon.enregistrerRestaurees()}>Tout enregistrer</Button>
+          <Button size="sm" variant="outline" onClick={brouillon.abandonnerRestaurees}>Abandonner</Button>
+        </div>
+      ) : null}
+      {reportees || prorata ? (
+        <p className="rounded-xl border border-filet bg-bande px-3 py-2 text-xs text-encre-douce">
+          {reportees ? (
+            <>
+              <strong>{reportees} ligne{reportees > 1 ? "s" : ""}</strong> sans saisie ce mois-ci reprennent les primes
+              de leur dernier mois saisi (badge « reporté de… »). Elles sont déjà comptées dans les totaux ;
+              modifiez une case pour les confirmer ou les changer.{" "}
+            </>
+          ) : null}
+          {prorata ? (
+            <>
+              Les primes de présence (transport, assiduité, logement, salissure, panier, lait) se saisissent
+              au <strong>montant mensuel plein</strong> : le bulletin les paie au prorata des jours travaillés.
+            </>
+          ) : null}
+        </p>
+      ) : null}
     </div>
   );
 }

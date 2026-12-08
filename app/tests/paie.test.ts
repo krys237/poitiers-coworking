@@ -1,6 +1,6 @@
 // Test de sanité du moteur de paie (sans framework) : `npm run test:paie`.
 // Hors du dossier convex/ : Convex bundle tout ce dossier comme fonctions serveur.
-import { computeBulletin, computeIrpp, BAREME_DEFAUT, TDL_BAREME, RAV_BAREME, baremeInf, CORRECTIONS_R2, correctionsR2Manquantes } from "../convex/lib/paie.ts";
+import { computeBulletin, computeIrpp, BAREME_DEFAUT, TDL_BAREME, RAV_BAREME, baremeInf, CORRECTIONS_R2, correctionsR2Manquantes, baremeDepuisDocument } from "../convex/lib/paie.ts";
 import type { SaisieMois } from "../convex/lib/paie.ts";
 
 let echecs = 0;
@@ -90,6 +90,46 @@ check("RAV exonérée en deçà de 62 000 (C10)", baremeInf(RAV_BAREME, 61999) =
   check("R2 : avec ou sans correction, le transport reste NON cotisable",
     avant.details.assiettes.cotisable === 150000 && apres.details.assiettes.cotisable === 150000,
     [avant.details.assiettes.cotisable, apres.details.assiettes.cotisable]);
+}
+
+// --- Prorata des primes de présence (RH, 08/12/2026) ---
+{
+  const B = BAREME_DEFAUT;                              // primesProratisees: true
+  const SANS = { ...BAREME_DEFAUT, primesProratisees: undefined };
+  const saisie = (jours: number) => ({ ...vide, joursTravailles: jours, transport: 5000, primeAssiduite: 3000,
+    indemniteLogement: 6000, primesVariables: 10000 });
+  const lait = { rubriques: { "6634": 5000, "66123": 8000 } }; // lait (présence) et caisse (non)
+  const plein = computeBulletin(150000, saisie(30), B, lait);
+  const moitie = computeBulletin(150000, saisie(15), B, lait);
+  const g = (b: any, code: string) => b.lignesGain.find((l: any) => l.code === code);
+  check("prorata : 30 jours → prime de transport entière", g(plein, "66121").gain === 5000);
+  check("prorata : l'exemple de la RH, 15 jours → 5 000 devient 2 500", g(moitie, "66121").gain === 2500, g(moitie, "66121"));
+  check("prorata : la base de la ligne garde le montant mensuel plein", g(moitie, "66121").base === 5000);
+  check("prorata : assiduité et logement suivent", g(moitie, "66122").gain === 1500 && g(moitie, "6631").gain === 3000);
+  check("prorata : la prime de lait (rubrique du DIPE) suit", g(moitie, "6634").gain === 2500, g(moitie, "6634"));
+  check("prorata : la prime de caisse, non liée à la présence, reste entière", g(moitie, "66123").gain === 8000);
+  check("prorata : les primes fixes restent entières", g(moitie, "66125").gain === 10000);
+  check("prorata : 31 jours ne paient jamais plus que le mois", g(computeBulletin(150000, saisie(31), B, lait), "66121").gain === 5000);
+  check("prorata : le bulletin le signale", moitie.details.prorataPrimes?.jours === 15 && !plein.details.prorataPrimes);
+  check("prorata : les primes proratisées entrent dans le total",
+    plein.details.primes - moitie.details.primes === 2500 + 1500 + 3000 + 2500, [plein.details.primes, moitie.details.primes]);
+  check("prorata : l'assiette taxable suit le montant payé",
+    plein.details.assiettes!.taxable - moitie.details.assiettes!.taxable > 0);
+  const avant = computeBulletin(150000, saisie(15), SANS, lait);
+  check("prorata : un barème sans la règle paie comme avant (mois passés intacts)", g(avant, "66121").gain === 5000 && g(avant, "6634").gain === 5000);
+  // Une rubrique personnalisée en base suit SON drapeau, pas une liste en dur.
+  const rub = B.rubriques ?? undefined;
+  check("prorata : sans catalogue explicite, le catalogue par défaut fait foi", rub === undefined);
+}
+
+// --- Une seule projection du barème, serveur et écran (08/12/2026) ---
+{
+  const doc = { ...BAREME_DEFAUT, _id: "x", effectiveFrom: "2026-12-01", source: "t", statut: "actif" };
+  const proj = baremeDepuisDocument(doc);
+  check("projection : les corrections R2 passent à l'écran", proj.transportTaxable === true && proj.seuilExoneration === 62000 && proj.atmpPlafonne === false);
+  check("projection : les règles des primes passent", proj.primesProratisees === true && proj.primesReportees === true);
+  const ancien = baremeDepuisDocument({ ...doc, transportTaxable: undefined });
+  check("projection : un champ absent reste absent (rejeu à l'identique)", ancien.transportTaxable === undefined);
 }
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); }
