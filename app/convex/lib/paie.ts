@@ -110,6 +110,12 @@ export interface Bareme {
    * (voir `lib/reportPrimes`). Porté par le barème DATÉ : un mois antérieur garde son calcul.
    */
   primesReportees?: boolean;
+  /**
+   * La mutuelle se calcule sur le SALAIRE DE BASE du mois (journalier × jours travaillés, la ligne
+   * 66111) et non sur le Total 1. Arbitrage de la RH du 08/12/2026, option « B » : sur l'exemple
+   * d'AMEFFO LUCIE, 3 % × 100 000 = 3 000 au lieu de 3 % × 139 722 = 4 192. Absent = Total 1.
+   */
+  mutuelleSurSalaireBase?: boolean;
 }
 
 export interface SaisieMois {
@@ -373,7 +379,10 @@ export function computeBulletin(salaireBaseRef: number, s: SaisieMois, b: Bareme
     codeTransport: "66121",
   });
 
-  const mutuelle = pct(total1, s.mutuellePct);
+  // Base de la mutuelle : le salaire de base du mois depuis l'arbitrage du 08/12/2026, le Total 1
+  // avant (les mois antérieurs se rejouent ainsi à l'identique avec leur barème).
+  const baseMutuelle = b.mutuelleSurSalaireBase ? salaireBase : total1;
+  const mutuelle = pct(baseMutuelle, s.mutuellePct);
   const brutTaxable = assiettes.taxable;
   const baseCnps = assiettes.cotisablePlafonne;
 
@@ -461,7 +470,7 @@ export function computeBulletin(salaireBaseRef: number, s: SaisieMois, b: Bareme
     retenue("", "Absences", 0, 0, s.absences),
     retenue("", "Dettes de soins", 0, 0, s.dettesSoins),
     retenue("", "Acompte", 0, 0, s.acompte),
-    retenue("", `Mutuelle (${s.mutuellePct}%)`, total1, s.mutuellePct, mutuelle),
+    retenue("", `Mutuelle (${s.mutuellePct}%)`, baseMutuelle, s.mutuellePct, mutuelle),
     ...chargesRegistre.map((c) => retenue("RETENUE", c.libelle, c.montant, 0, c.montant)),
   ];
 
@@ -515,6 +524,7 @@ export const BAREME_DEFAUT: Bareme = {
   seuilExoneration: 62000,         // C6, tranché le 20/10/2026
   primesProratisees: true,         // demandé par la RH le 08/12/2026
   primesReportees: true,           // demandé par la RH le 08/12/2026
+  mutuelleSurSalaireBase: true,    // arbitrage de la RH du 08/12/2026 (option B)
   allocationPlafondMois: 16,              // R-3b, tranché le 05/11/2026 (16 et non 15)
   allocationMoisAvantPremierConge: 24,    // R-3c, tranché le 05/11/2026
   allocationConventionFraction: "jours_du_mois", // R-5 : retenu par défaut, à confirmer
@@ -566,6 +576,7 @@ export function baremeDepuisDocument(b: any): Bareme {
     groupeRisqueAtmp: b.groupeRisqueAtmp,
     tdlBareme: b.tdlBareme, ravBareme: b.ravBareme,
     primesProratisees: b.primesProratisees, primesReportees: b.primesReportees,
+    mutuelleSurSalaireBase: b.mutuelleSurSalaireBase,
     ...(b.rubriques ? { rubriques: b.rubriques } : {}),
   };
 }

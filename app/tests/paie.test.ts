@@ -18,6 +18,11 @@ const BAREME_LEGACY = {
   atmpPlafonne: undefined,
   cfcPatronalEtFneSurBrut: undefined,
   seuilExoneration: undefined,
+  // Règles du 08/12/2026 : un barème « legacy » ne les porte pas non plus. Sans ces lignes, chaque
+  // nouveau réglage par défaut fuyait dans les tests de l'ancien comportement.
+  primesProratisees: undefined,
+  primesReportees: undefined,
+  mutuelleSurSalaireBase: undefined,
 };
 
 const vide: SaisieMois = {
@@ -130,6 +135,27 @@ check("RAV exonérée en deçà de 62 000 (C10)", baremeInf(RAV_BAREME, 61999) =
   check("projection : les règles des primes passent", proj.primesProratisees === true && proj.primesReportees === true);
   const ancien = baremeDepuisDocument({ ...doc, transportTaxable: undefined });
   check("projection : un champ absent reste absent (rejeu à l'identique)", ancien.transportTaxable === undefined);
+}
+
+// --- Mutuelle sur le salaire de base : arbitrage de la RH du 08/12/2026, option B ---
+{
+  // L'exemple présenté à la RH : AMEFFO LUCIE, novembre, 3 %.
+  const s = { ...vide, joursTravailles: 30, transport: 4000, primeAssiduite: 2500, indemniteLogement: 5075, anciennete: 20147, mutuellePct: 3 };
+  const ext = { rubriques: { "6634": 5000, "6632": 3000 } };
+  const B = { ...BAREME_DEFAUT, primesProratisees: undefined, primesReportees: undefined };
+  const optionB = computeBulletin(100000, { ...s }, B, ext);
+  const optionC = computeBulletin(100000, { ...s }, { ...B, mutuelleSurSalaireBase: undefined }, ext);
+  check("mutuelle : brut de l'exemple = 139 722", optionB.details.total1 === 139722, optionB.details.total1);
+  check("mutuelle B : 3 % du salaire de base = 3 000", optionB.details.mutuelle === 3000, optionB.details.mutuelle);
+  check("mutuelle B : net 122 621, le chiffre présenté à la RH", optionB.net === 122621, optionB.net);
+  check("mutuelle C (avant l'arbitrage) : 3 % du brut = 4 192, net 121 429",
+    optionC.details.mutuelle === 4192 && optionC.net === 121429, [optionC.details.mutuelle, optionC.net]);
+  const ligne = optionB.cotisations.find((c) => c.libelle.startsWith("Mutuelle"))!;
+  check("mutuelle : la ligne du bulletin affiche la bonne base", ligne.base === 100000 && ligne.retenue === 3000, ligne);
+  const quinze = computeBulletin(100000, { ...s, joursTravailles: 15 }, B, ext);
+  check("mutuelle : sur 15 jours, la base est le salaire du mois (50 000 → 1 500)", quinze.details.mutuelle === 1500, quinze.details.mutuelle);
+  check("mutuelle : la projection du barème transmet le réglage à l'écran",
+    baremeDepuisDocument({ ...BAREME_DEFAUT }).mutuelleSurSalaireBase === true);
 }
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); }
