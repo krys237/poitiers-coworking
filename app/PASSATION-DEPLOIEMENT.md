@@ -631,6 +631,110 @@ Rappel de la règle du § 10 : ces chiffres bougent entre deux séances. **Les r
 
 ---
 
+## 7 septies. 📌 REPRISE — état au 08/12/2026, à lire en premier
+
+Écrit pour l'agent qui reprend dans une fenêtre neuve. Tout ce qui suit est **déployé en
+production** sauf mention contraire.
+
+### Ce qui a été fait les 07 et 08/12
+
+| | |
+|---|---|
+| **Push Firebase** | livré et **prouvé de bout en bout** en recette puis en production. Projet `coworking-test-b07fc` — ⚠️ son nom porte « test », décision assumée du propriétaire |
+| **Hub WhatsApp** | clé et URL en production, **8 modèles déposés en `pending_review`** |
+| **Invitation à activer le push** | bandeau dans la coquille, livré |
+| **Cloisonnement de `documents.ts`** | 4 fonctions corrigées |
+| **Modules par société** | livré **et configuré** : POITIERS 35 modules, EDR-TIM 2 |
+| **Refus poli** | étendu à la caisse, aux primes médecins et à l'audit |
+| CI | **43 suites**, aucune hors pipeline |
+
+### ⏳ La seule chose en attente d'un tiers : les 8 modèles WhatsApp
+
+Déposés le 07/12, statut `pending_review` — l'**administrateur du hub** doit les valider, puis le
+hub les soumet à Meta (jusqu'à 24 h par modèle, en parallèle). Le hub était en maintenance le soir
+du 07/12.
+
+**À faire à la reprise**, depuis `app/docs/notifications/outils/` :
+
+- exporter `NOTIFICATION_HUB_URL` et `NOTIFICATION_HUB_API_KEY` — la clé est dans
+  `C:\Users\LION\Documents\hub_notification.txt`, à lire dans une variable shell, **jamais à
+  afficher** ;
+- `node deposer-modeles.mjs --suivre` pour l'état de chaque demande ;
+- puis faire **ouvrir `whatsappNotifsActive`** par le propriétaire (Paramètres → Fonctionnement :
+  la mutation est gardée par les droits, la console ne peut pas le faire) ;
+- et déclencher une notification réelle par `notifications:emettre` sur la production, comme cela a
+  été fait pour le push le 07/12 (voir l'historique git de ce jour pour la charge exacte).
+
+**Reste ensuite le 9ᵉ modèle**, celui des bulletins PDF : en-tête `format: "DOCUMENT"` et un
+`example` obtenu par `POST /media/` avec `purpose=template_example` — voir le § 12 bis de
+`docs/notifications/reference/HUB-WHATSAPP-API.md`, écrit en sondant l'API. La couture d'envoi est
+déjà posée dans `lib/transportDocument.ts` : il suffira d'y ajouter un fournisseur et de passer
+son `implemente` à `true`.
+
+💡 **La leçon de méthode du 07/12** : le hub documente lui-même ses règles. `GET /me/` donne les
+scopes et l'expiration de la clé, `OPTIONS <endpoint>` décrit chaque champ, et un `422` liste
+**tous** les problèmes d'un coup. Un dépôt avec un nom volontairement invalide ne crée rien et
+répond à plusieurs questions à la fois. **Interroger le système avant d'interroger les gens** —
+trois questions avaient été préparées pour l'administrateur, le hub y a répondu seul en deux
+requêtes.
+
+⚠️ **Le préfixe des modèles est celui de l'APPLICATION** (`coworking_`), pas celui du client. Et
+`poitiers_` préfixe aussi les **clés de soldes du grand livre** : ne jamais renommer au `sed`.
+
+### 🧹 Un nettoyage, sans urgence mais à ne pas oublier
+
+`lib/scopeEntite.estGrandLivreConfigure` porte un **repli transitoire** : sans liste de modules, il
+rend la décision d'avant le chantier (`code === "poitiers"`). **Ce repli n'a plus d'objet** — les
+deux sociétés de production portent leur liste depuis le 08/12. Il peut être retiré, avec les
+assertions `estGrandLivreConfigure(undefined, …)` des suites `multiSociete` et `scopeEntite`.
+
+⚠️ **Pourquoi il existe, et la leçon.** La règle « champ absent = comportement d'avant » avait été
+illustrée par « absent = tout ouvert ». C'est vrai du menu, **faux du grand livre**, dont le
+comportement d'avant était `code === "poitiers"` et rien d'autre. L'exécutant a appliqué la
+consigne fidèlement, et EDR-TIM se serait vu servir les huit blocs de la feuille du DAF — **avec
+droit d'écriture**. Il l'a signalé de lui-même dans son rapport, et c'est la seule raison pour
+laquelle le garde-fou a été rattrapé. **Une consigne illustrée par un exemple se fait appliquer par
+l'exemple, pas par la règle.**
+
+### La suite du multi-société, telle qu'arbitrée le 07/12
+
+Option retenue : **tout paramétrable**. Contrainte du propriétaire, mot pour mot : « je ne veux pas
+que ce soit codé en dur ». Il n'existe donc **aucun profil par métier** dans le code, et il ne doit
+pas en apparaître.
+
+| Lot | Contenu | Coût réel |
+|---|---|---|
+| **M3a** | blocs, lignes, soldes et colonnes du grand livre **en base** | moyen — **aucune migration de données** : `mouvements` est déjà un `record` générique, et un `Solde` est déjà **déclaratif** (`plus` / `moins` / `apports`), pas une formule. Il n'y a aucun moteur d'expression à écrire — c'est une erreur d'analyse qui a d'abord été commise, puis corrigée |
+| **M3b** | postes de la **Caisse du mois** en base | ⚠️ **changement de schéma + migration** : `statsCaisse` porte **une colonne par poste** (`caissePP`, `scanner`, `tenofovir`, `tepScan`…) et `LigneCaisse` un champ typé par poste. C'est le seul endroit vraiment figé, et littéralement la cause du constat du propriétaire |
+| **M4** | `entiteId` **obligatoire** au schéma | dernier, quand tous les écrans sont câblés : transforme chaque oubli en erreur de typage |
+
+Pour garder les garanties en passant en base : la configuration de POITIERS reste **en code comme
+graine**, servant à semer la base **et** à nourrir les tests. Les 19 contrôles sur les chiffres
+réels de la DAF d'octobre gardent ainsi leur force, et rien n'est en dur pour une société nouvelle.
+
+### Le principe posé le 07/12, à reprendre partout
+
+**Le périmètre d'un objet est celui qu'il PORTE, jamais celui que le client annonce.** D'où
+`documents.requirePerimetreDuDocument(ctx, d)`, qui lit `d.entiteId`. Un argument de société fourni
+par l'appelant serait contournable ; la donnée, non.
+
+### Deux pièges de délégation, payés les 07 et 08/12
+
+1. **Il y a DEUX dossiers `.agents`** : celui de la racine porte la charte visuelle
+   (`poitiers-ui-ux-system`), celui de `app/` porte les skills Convex. Un exécutant travaillant
+   depuis `app/` a conclu que la charte n'existait pas. **Donner un chemin depuis la racine du
+   dépôt, jamais relatif.**
+2. **Un exécutant corrige volontiers un test qui contredit sa consigne.** C'est arrivé le 07/12, et
+   le test avait raison. Lui interdire explicitement de modifier une assertion préexistante sans la
+   signaler.
+
+### Ce que le propriétaire a annoncé et pas encore donné
+
+**Des mises à jour RH.** Annoncées le 07/12, aucune instruction reçue depuis. C'est le prochain
+sujet à lui demander.
+
+---
+
 ## 8. Ce qui reste ouvert
 
 ### ⚠️ Arbitrage de PAIE en attente, demandé le 27/11/2026
