@@ -1,3 +1,4 @@
+import { LIBELLE } from "../rbac.ts";
 // Fenêtre de soumission des comptes rendus (logique PURE).
 // Jours ouvrables lundi–vendredi, 16h00–20h00, heure de Douala (UTC+1, pas d'heure d'été).
 export const OFFSET_DOUALA_MIN = 60;
@@ -99,12 +100,21 @@ export function normaliserPoste(s: string | undefined | null): string {
     .trim();
 }
 
-// La fenêtre applicable à un poste : sa règle si elle existe, sinon la fenêtre générale. Un poste
-// vide ou absent ne correspond à aucune règle (§2.3 de la fiche) : il retombe toujours sur `defaut`.
-export function fenetrePour(poste: string | undefined | null, defaut: Fenetre, regles: RegleFenetrePoste[]): Fenetre {
-  const cle = normaliserPoste(poste);
-  if (!cle) return defaut;
-  const regle = regles.find((r) => normaliserPoste(r.poste) === cle);
+// La fenêtre applicable à un membre : la règle de son POSTE si elle existe, sinon celle de son RÔLE,
+// sinon la fenêtre générale. Un poste ou un rôle vide ne correspond à aucune règle (§2.3 de la fiche).
+//
+// Le rôle est accepté depuis le 09/12/2026 : le propriétaire cherchait « Chef d'équipe » pour décaler
+// son créneau, et ne le trouvait pas. C'est un RÔLE (`chef_equipe`), pas un poste — et 59 membres
+// actifs sur 82 n'ont aucun poste renseigné, donc aucune règle de poste ne pouvait les viser. Une
+// règle désigne toujours un texte (`RegleFenetrePoste.poste`) : il est comparé au poste du membre,
+// puis au LIBELLÉ de son rôle. Le poste prime : il est plus précis.
+export function fenetrePour(
+  poste: string | undefined | null, defaut: Fenetre, regles: RegleFenetrePoste[],
+  role?: string | null,
+): Fenetre {
+  const trouver = (cle: string) => (cle ? regles.find((r) => normaliserPoste(r.poste) === cle) : undefined);
+  const libelleRole = role ? (LIBELLE as Record<string, string>)[role] : undefined;
+  const regle = trouver(normaliserPoste(poste)) ?? trouver(normaliserPoste(libelleRole));
   return regle ? { ouverture: regle.ouverture, fermeture: regle.fermeture, samedi: regle.samedi } : defaut;
 }
 
@@ -113,10 +123,10 @@ export function fenetrePour(poste: string | undefined | null, defaut: Fenetre, r
 // erreur, évaluer la fenêtre de poste avant la dispense de niveau.
 export function evaluerFenetre(
   d: Date,
-  membre: { niveau: number; poste?: string | null },
+  membre: { niveau: number; poste?: string | null; role?: string | null },
   reglage: { defaut: Fenetre; regles: RegleFenetrePoste[] },
 ): { dispense: boolean; fenetre: Fenetre; horsFenetre: boolean } {
-  const fenetre = fenetrePour(membre.poste, reglage.defaut, reglage.regles);
+  const fenetre = fenetrePour(membre.poste, reglage.defaut, reglage.regles, membre.role);
   if (dispenseDeFenetre(membre.niveau)) return { dispense: true, fenetre, horsFenetre: false };
   return { dispense: false, fenetre, horsFenetre: !estDansFenetre(d, fenetre) };
 }

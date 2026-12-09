@@ -53,7 +53,7 @@ export const monEspace = query({
     const niveau = NIVEAU[user.role as Role] ?? 0;
     // evaluerFenetre encapsule la précédence (niveau prime sur toute règle de poste) ET renvoie la
     // fenêtre DE SON POSTE — l'écran affiche désormais celle du membre connecté, pas la générale.
-    const { dispense, fenetre } = evaluerFenetre(new Date(), { niveau, poste: user.poste }, await reglageFenetreDe(ctx));
+    const { dispense, fenetre } = evaluerFenetre(new Date(), { niveau, poste: user.poste, role: user.role }, await reglageFenetreDe(ctx));
     const fen = etatFenetre(fenetre);
     if (dispense) {
       fen.ouverte = true;
@@ -106,7 +106,7 @@ export const soumettre = mutation({
 
     const niveau = NIVEAU[user.role as Role] ?? 0;
     // evaluerFenetre tranche dispense + fenêtre (celle DU POSTE de l'auteur) en un seul appel.
-    const { dispense, horsFenetre: horsCreneauMaintenant } = evaluerFenetre(now, { niveau, poste: user.poste }, await reglageFenetreDe(ctx));
+    const { dispense, horsFenetre: horsCreneauMaintenant } = evaluerFenetre(now, { niveau, poste: user.poste, role: user.role }, await reglageFenetreDe(ctx));
     // Dans la fenêtre si dispensé OU si (jour soumis est aujourd'hui ET heure dans le créneau) : un
     // rattrapage sur une date passée reste hors créneau même si l'instant présent y est.
     const horsFenetre = dispense ? false : !(jour === dateDouala(now) && !horsCreneauMaintenant);
@@ -172,7 +172,7 @@ export const vueSuperviseur = query({
       // Chaque membre a SON poste : on évalue sa dispense avec SES réglages, jamais ceux du membre
       // qui consulte cette vue — sinon un surlignage réutilisant le poste du superviseur fausserait
       // tous les scores de l'équipe.
-      const { dispense } = evaluerFenetre(now, { niveau: NIVEAU[m.role as Role] ?? 0, poste: m.poste }, reglage);
+      const { dispense } = evaluerFenetre(now, { niveau: NIVEAU[m.role as Role] ?? 0, poste: m.poste, role: m.role }, reglage);
       lignes.push({
         membreId: m._id, nom: m.nom ?? m.email, email: m.email, role: m.role,
         score: tous.reduce((t, x) => t + x.points, 0),
@@ -193,7 +193,7 @@ export const vueSuperviseur = query({
       lignes: lignes.sort((a, b) => Number(b.soumis) - Number(a.soumis) || a.nom.localeCompare(b.nom)),
       contenus: duJour.map((c) => {
         const m = membres.find((mem) => mem._id === c.auteurId);
-        const { dispense } = evaluerFenetre(now, { niveau: NIVEAU[m?.role as Role] ?? 0, poste: m?.poste }, reglage);
+        const { dispense } = evaluerFenetre(now, { niveau: NIVEAU[m?.role as Role] ?? 0, poste: m?.poste, role: m?.role }, reglage);
         return {
           _id: c._id,
           auteur: m?.nom ?? "?",

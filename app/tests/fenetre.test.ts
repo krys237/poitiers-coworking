@@ -90,4 +90,27 @@ check("samedi : la générale peut ouvrir le samedi quand le poste n'a pas de r�
 // evaluerFenetre renvoie la fenêtre qui se serait appliquée même quand dispensé (usage indicatif).
 check("evaluerFenetre : fenêtre renvoyée même en dispense = celle qui se serait appliquée", JSON.stringify(dafAccueil.fenetre) === JSON.stringify({ ouverture: 8, fermeture: 22, samedi: true }), dafAccueil.fenetre);
 
+// --- Règles par RÔLE (09/12/2026) : « Chef d'équipe » est un rôle, pas un poste ---
+{
+  const r: RegleFenetrePoste[] = [
+    { poste: "Chef d'équipe", ouverture: 10, fermeture: 23, samedi: false },
+    { poste: "Agent d'accueil", ouverture: 8, fermeture: 22, samedi: true },
+  ];
+  const chef = { ouverture: 10, fermeture: 23, samedi: false };
+  check("rôle : un chef d'équipe SANS poste reçoit la règle de son rôle",
+    JSON.stringify(fenetrePour(undefined, FENETRE_DEFAUT, r, "chef_equipe")) === JSON.stringify(chef));
+  check("rôle : la casse et l'apostrophe du libellé saisi n'importent pas",
+    JSON.stringify(fenetrePour("", FENETRE_DEFAUT, [{ ...r[0], poste: "chef d’equipe" }], "chef_equipe")) === JSON.stringify(chef));
+  check("rôle : le POSTE prime sur le rôle (plus précis)",
+    fenetrePour("Agent d'accueil", FENETRE_DEFAUT, r, "chef_equipe").ouverture === 8);
+  check("rôle : un rôle sans règle retombe sur la générale",
+    JSON.stringify(fenetrePour(undefined, FENETRE_DEFAUT, r, "employe")) === JSON.stringify(FENETRE_DEFAUT));
+  check("rôle : la dispense de niveau prime toujours",
+    evaluerFenetre(new Date("2026-12-09T02:00:00Z"), { niveau: 5, role: "chef_equipe" }, { defaut: FENETRE_DEFAUT, regles: r }).dispense === true);
+  check("rôle : un chef d'équipe hors de SA fenêtre décalée est bien hors fenêtre",
+    evaluerFenetre(new Date("2026-12-09T08:00:00Z"), { niveau: 2, role: "chef_equipe" }, { defaut: FENETRE_DEFAUT, regles: r }).horsFenetre === true);
+  check("rôle : … et dans sa fenêtre à 22 h (Douala), où la générale serait fermée",
+    evaluerFenetre(new Date("2026-12-09T21:00:00Z"), { niveau: 2, role: "chef_equipe" }, { defaut: FENETRE_DEFAUT, regles: r }).horsFenetre === false);
+}
+
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); } else console.log("\nTous les tests passent.");

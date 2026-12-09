@@ -175,9 +175,18 @@ export function Parametres() {
   // `users.poste` est un texte libre sans référentiel : le champ précharge les postes RÉELLEMENT
   // utilisés en base (requête `postesUtilises`, Lot C2) plutôt qu'une liste écrite en dur.
   const postesUtilises = useQuery(api.parametres.postesUtilises);
+  // Les RÔLES sont proposés aussi (09/12/2026) : « Chef d'équipe » est un rôle, pas un poste, et la
+  // plupart des membres n'ont aucun poste renseigné. Une règle portant un libellé de rôle vise tous
+  // les membres de ce rôle sans règle de poste (convex/lib/fenetre.fenetrePour).
+  const libellesRoles = React.useMemo(() => ROLES_ORDONNES.map((r) => LIBELLE[r]), []);
   const optionsPostes = React.useMemo<OptionAutocomplete[]>(
-    () => (postesUtilises ?? []).map((poste) => ({ valeur: poste, libelle: poste })),
-    [postesUtilises],
+    () => [
+      ...libellesRoles.map((l) => ({ valeur: l, libelle: l, note: "rôle" })),
+      ...(postesUtilises ?? [])
+        .filter((p) => !libellesRoles.some((l) => normaliserPoste(l) === normaliserPoste(p)))
+        .map((poste) => ({ valeur: poste, libelle: poste, note: "poste" })),
+    ],
+    [postesUtilises, libellesRoles],
   );
   const majRegle = (i: number, patch: Partial<RegleFenetrePoste>) =>
     setR((x) => (x ? { ...x, crFenetresParPoste: x.crFenetresParPoste.map((g, j) => (j === i ? { ...g, ...patch } : g)) } : x));
@@ -198,7 +207,8 @@ export function Parametres() {
     const poste = r?.crFenetresParPoste[i]?.poste.trim();
     if (!r || !poste || postesUtilises === undefined) return; // liste pas encore chargée : rien à comparer
     const cle = normaliserPoste(poste);
-    const connu = postesUtilises.some((p) => normaliserPoste(p) === cle);
+    const connu = postesUtilises.some((p) => normaliserPoste(p) === cle)
+      || libellesRoles.some((l) => normaliserPoste(l) === cle);
     if (!connu && !postesConfirmes.has(cle)) setConfirmationPoste({ index: i, poste });
   };
   const annulerConfirmationPoste = () => {
@@ -423,8 +433,8 @@ export function Parametres() {
                 <div className="mt-4 space-y-2 border-t border-filet pt-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-xs font-semibold text-encre">Fenêtres par poste</h3>
-                      <p className="text-2xs text-encre-douce">Remplace la fenêtre générale ci-dessus pour ce poste. Niveau ≥ 5 : toujours dispensé.</p>
+                      <h3 className="text-xs font-semibold text-encre">Fenêtres par poste ou par rôle</h3>
+                      <p className="text-2xs text-encre-douce">Remplace la fenêtre générale ci-dessus. Une règle de poste prime sur une règle de rôle. Niveau ≥ 5 : toujours dispensé.</p>
                     </div>
                     <Button type="button" variant="outline" size="sm" onClick={ajouterRegle}>
                       <PlusIcon /> Ajouter une règle
@@ -440,12 +450,12 @@ export function Parametres() {
                       {r.crFenetresParPoste.map((regle, i) => (
                         <div key={i} className="grid grid-cols-[1fr_5rem_5rem_auto_auto] items-end gap-2 rounded-lg border border-filet bg-papier/40 p-2.5">
                           <div onBlur={() => verifierPoste(i)}>
-                            <label className="mb-1 block text-2xs font-semibold text-encre-douce">Poste</label>
+                            <label className="mb-1 block text-2xs font-semibold text-encre-douce">Poste ou rôle</label>
                             <ChampAutocomplete
                               valeur={regle.poste}
                               options={optionsPostes}
                               onChange={(v) => majRegle(i, { poste: v })}
-                              placeholder="Ex. Agent d'accueil"
+                              placeholder="Ex. Chef d'équipe, Agent d'accueil"
                               ariaLabel={`Poste de la règle ${i + 1}`}
                             />
                           </div>
@@ -581,8 +591,11 @@ const Point = () => <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-ful
 
 function Bloc({ titre, description, className, children }: { titre: string; description?: string; className?: string; children: React.ReactNode }) {
   return (
-    <section className={cn("flex flex-col overflow-hidden rounded-xl border border-filet bg-surface shadow-xs", className)}>
-      <div className="flex items-start gap-3 border-b border-filet bg-papier/70 px-4 py-3">
+    // Pas d'`overflow-hidden` (09/12/2026) : il coupait les listes de suggestions des champs placés
+    // en bas d'un bloc — celle des « Fenêtres par poste » s'ouvrait, mais invisible. Les coins
+    // arrondis de l'en-tête sont portés par l'en-tête lui-même.
+    <section className={cn("flex flex-col rounded-xl border border-filet bg-surface shadow-xs", className)}>
+      <div className="flex items-start gap-3 rounded-t-xl border-b border-filet bg-papier/70 px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold leading-tight">{titre}</h2>
           {description && <p className="mt-0.5 text-2xs text-encre-douce">{description}</p>}
