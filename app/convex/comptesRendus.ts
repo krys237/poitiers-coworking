@@ -6,6 +6,7 @@ import { dateDouala, estDansFenetre, finFenetre, prochaineOuverture, pointsPour,
 import { lireReglages } from "./parametres";
 import { NIVEAU, Role } from "./rbac";
 import { notifier } from "./notifications";
+import { serviceDuMembre } from "./services";
 
 const STATUT = v.union(v.literal("brouillon"), v.literal("en_relecture"), v.literal("valide"));
 // Droit « plusieurs comptes rendus pour une même journée » (matrice des droits, rbac.MODULES).
@@ -20,6 +21,18 @@ async function reglageFenetreDe(ctx: Parameters<typeof lireReglages>[0]) {
   const r = await lireReglages(ctx);
   return { defaut: { ouverture: r.crHeureOuverture, fermeture: r.crHeureFermeture, samedi: r.crSamedi } as Fenetre, regles: r.crFenetresParPoste };
 }
+/**
+ * Ce que `evaluerFenetre` doit savoir d'un membre pour lui trouver SA règle : niveau, poste, rôle,
+ * identifiant, et service (porté par le membre ou, à défaut, par sa fiche employé). Ciblage par
+ * membre et par service ajouté le 09/12/2026.
+ */
+async function membreFenetre(ctx: Parameters<typeof serviceDuMembre>[0], m: { _id: Id<"users">; role: string; poste?: string; serviceId?: Id<"services">; employeId?: Id<"employes"> }) {
+  return {
+    niveau: NIVEAU[m.role as Role] ?? 0, poste: m.poste, role: m.role,
+    membreId: String(m._id), serviceId: (await serviceDuMembre(ctx, m)) ?? undefined,
+  };
+}
+
 // Comptes rendus d'un membre pour une journée, dans l'ordre des dépôts : c'est cet ordre qui décide
 // lequel porte le point de présence (voir lib/fenetre.pointsDuJour).
 async function comptesRendusDuJour(ctx: MutationCtx, auteurId: Id<"users">, jour: string) {
@@ -50,10 +63,9 @@ export const monEspace = query({
   handler: async (ctx, { entiteId }) => {
     const user = await requireDroit(ctx, "/comptes-rendus");
     await requireEntiteSiFournie(ctx, entiteId);
-    const niveau = NIVEAU[user.role as Role] ?? 0;
     // evaluerFenetre encapsule la précédence (niveau prime sur toute règle de poste) ET renvoie la
     // fenêtre DE SON POSTE — l'écran affiche désormais celle du membre connecté, pas la générale.
-    const { dispense, fenetre } = evaluerFenetre(new Date(), { niveau, poste: user.poste }, await reglageFenetreDe(ctx));
+    const { dispense, fenetre } = evaluerFenetre(new Date(), await membreFenetre(ctx, user), await reglageFenetreDe(ctx));
     const fen = etatFenetre(fenetre);
     if (dispense) {
       fen.ouverte = true;
@@ -104,9 +116,8 @@ export const soumettre = mutation({
     const existant = plusieurs ? null : duJour[duJour.length - 1] ?? null;
     if (existant?.statut === "valide") throw new Error("Ce compte rendu a été validé : il n'est plus modifiable.");
 
-    const niveau = NIVEAU[user.role as Role] ?? 0;
     // evaluerFenetre tranche dispense + fenêtre (celle DU POSTE de l'auteur) en un seul appel.
-    const { dispense, horsFenetre: horsCreneauMaintenant } = evaluerFenetre(now, { niveau, poste: user.poste }, await reglageFenetreDe(ctx));
+    const { dispense, horsFenetre: horsCreneauMaintenant } = evaluerFenetre(now, await membreFenetre(ctx, user), await reglageFenetreDe(ctx));
     // Dans la fenêtre si dispensé OU si (jour soumis est aujourd'hui ET heure dans le créneau) : un
     // rattrapage sur une date passée reste hors créneau même si l'instant présent y est.
     const horsFenetre = dispense ? false : !(jour === dateDouala(now) && !horsCreneauMaintenant);
@@ -164,6 +175,7 @@ export const vueSuperviseur = query({
     const parAuteur = new Map<string, typeof duJour>();
     for (const c of duJour) parAuteur.set(String(c.auteurId), [...(parAuteur.get(String(c.auteurId)) ?? []), c]);
     const lignes = [];
+    const dispenses = new Map<string, boolean>();
     for (const m of membres) {
       const siens = parAuteur.get(String(m._id)) ?? [];
       // La ligne porte le DERNIER dépôt (heure, statut, actions) ; le panneau déplié montre les autres.
@@ -172,7 +184,8 @@ export const vueSuperviseur = query({
       // Chaque membre a SON poste : on évalue sa dispense avec SES réglages, jamais ceux du membre
       // qui consulte cette vue — sinon un surlignage réutilisant le poste du superviseur fausserait
       // tous les scores de l'équipe.
-      const { dispense } = evaluerFenetre(now, { niveau: NIVEAU[m.role as Role] ?? 0, poste: m.poste }, reglage);
+      const { dispense } = evaluerFenetre(now, await membreFenetre(ctx, m), reglage);
+      dispenses.set(String(m._id), dispense);
       lignes.push({
         membreId: m._id, nom: m.nom ?? m.email, email: m.email, role: m.role,
         score: tous.reduce((t, x) => t + x.points, 0),
@@ -193,7 +206,8 @@ export const vueSuperviseur = query({
       lignes: lignes.sort((a, b) => Number(b.soumis) - Number(a.soumis) || a.nom.localeCompare(b.nom)),
       contenus: duJour.map((c) => {
         const m = membres.find((mem) => mem._id === c.auteurId);
-        const { dispense } = evaluerFenetre(now, { niveau: NIVEAU[m?.role as Role] ?? 0, poste: m?.poste }, reglage);
+        // La dispense de l'auteur, calculée une fois par membre dans la boucle des lignes.
+        const dispense = dispenses.get(String(c.auteurId)) ?? false;
         return {
           _id: c._id,
           auteur: m?.nom ?? "?",

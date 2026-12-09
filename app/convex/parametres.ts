@@ -3,7 +3,8 @@ import { v } from "convex/values";
 import { requireLevel, DEV_BYPASS, requireDroit } from "./lib/authz";
 import { journaliser } from "./lib/journal";
 import { reglagesDe, validerReglages, type Reglages } from "./lib/reglages";
-import { normaliserPoste } from "./lib/fenetre";
+import { normaliserPoste, regleApplicable } from "./lib/fenetre";
+import { serviceDuMembre } from "./services";
 import { LIBELLE, MODULE_PAR_CLE, NIVEAU, celluleParDefaut, droitsEffectifs, estVerrouille, normaliser, type Role, type SurchargeRole } from "./rbac";
 import { erreurIdentiteSociete } from "./lib/societes";
 import { regleFenetrePosteV } from "./schema";
@@ -117,6 +118,47 @@ export const reglagesInternes = internalQuery({
 // champ « poste » d'une règle de fenêtre précharge CETTE liste plutôt qu'un référentiel écrit en
 // dur — `users.poste` est un texte libre (voir lib/fenetre.normaliserPoste), il n'existe aucune
 // liste fermée de postes à proposer à sa place.
+/**
+ * Tout ce qu'une fenêtre de dépôt peut viser (09/12/2026) : les membres actifs, les services, les
+ * postes saisis et les rôles. Le propriétaire cherchait « Chef d'équipe » et ne le trouvait pas :
+ * c'est un rôle, et la plupart des membres n'ont pas de poste renseigné.
+ */
+export const ciblesFenetres = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireDroit(ctx, "/parametres");
+    const membres = (await ctx.db.query("users").collect()).filter((m) => m.isActive && !m.enAttente);
+    const services = (await ctx.db.query("services").collect()).filter((x) => x.actif);
+    return {
+      membres: membres
+        .map((m) => ({ id: String(m._id), nom: m.nom ?? m.name ?? m.email ?? "?", poste: m.poste ?? null, role: m.role }))
+        .sort((a, b) => a.nom.localeCompare(b.nom, "fr")),
+      services: services.map((x) => ({ id: String(x._id), nom: x.nom })).sort((a, b) => a.nom.localeCompare(b.nom, "fr")),
+    };
+  },
+});
+
+/**
+ * Combien de membres actifs chaque règle touche RÉELLEMENT, avec la précédence du moteur
+ * (`lib/fenetre.regleApplicable`). Calculé sur les règles en cours d'édition, avant
+ * l'enregistrement : une règle à 0 membre se voit, au lieu de ne rien faire en silence — en
+ * production le 09/12/2026, aucun membre n'était relié à un service.
+ */
+export const couvertureFenetres = query({
+  args: { regles: v.array(regleFenetrePosteV) },
+  handler: async (ctx, { regles }) => {
+    await requireDroit(ctx, "/parametres");
+    const membres = (await ctx.db.query("users").collect()).filter((m) => m.isActive && !m.enAttente);
+    const parRegle = regles.map(() => 0);
+    for (const m of membres) {
+      const serviceId = await serviceDuMembre(ctx, m);
+      const i = regleApplicable({ poste: m.poste, role: m.role, membreId: String(m._id), serviceId: serviceId ? String(serviceId) : null }, regles);
+      if (i >= 0) parRegle[i]++;
+    }
+    return { parRegle, membres: membres.length };
+  },
+});
+
 export const postesUtilises = query({
   args: {},
   handler: async (ctx) => {

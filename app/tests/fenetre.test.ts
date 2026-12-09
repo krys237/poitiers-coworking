@@ -1,4 +1,4 @@
-import { estJourOuvrable, estDansFenetre, finFenetre, prochaineOuverture, instantDouala, dateDouala, pointsPour, pointsDuJour, heureDouala, dispenseDeFenetre, NIVEAU_DISPENSE_FENETRE, normaliserPoste, fenetrePour, evaluerFenetre, FENETRE_DEFAUT, type RegleFenetrePoste } from "../convex/lib/fenetre.ts";
+import { regleApplicable, cleRegle, estJourOuvrable, estDansFenetre, finFenetre, prochaineOuverture, instantDouala, dateDouala, pointsPour, pointsDuJour, heureDouala, dispenseDeFenetre, NIVEAU_DISPENSE_FENETRE, normaliserPoste, fenetrePour, evaluerFenetre, FENETRE_DEFAUT, type RegleFenetrePoste } from "../convex/lib/fenetre.ts";
 
 let echecs = 0;
 const check = (nom: string, cond: boolean, detail?: unknown) => { if (cond) console.log(`  ok  ${nom}`); else { console.error(`  KO  ${nom}`, detail ?? ""); echecs++; } };
@@ -89,5 +89,60 @@ check("samedi : la générale peut ouvrir le samedi quand le poste n'a pas de r�
 
 // evaluerFenetre renvoie la fenêtre qui se serait appliquée même quand dispensé (usage indicatif).
 check("evaluerFenetre : fenêtre renvoyée même en dispense = celle qui se serait appliquée", JSON.stringify(dafAccueil.fenetre) === JSON.stringify({ ouverture: 8, fermeture: 22, samedi: true }), dafAccueil.fenetre);
+
+// --- Règles par RÔLE (09/12/2026) : « Chef d'équipe » est un rôle, pas un poste ---
+{
+  const r: RegleFenetrePoste[] = [
+    { poste: "Chef d'équipe", ouverture: 10, fermeture: 23, samedi: false },
+    { poste: "Agent d'accueil", ouverture: 8, fermeture: 22, samedi: true },
+  ];
+  const chef = { ouverture: 10, fermeture: 23, samedi: false };
+  check("rôle : un chef d'équipe SANS poste reçoit la règle de son rôle",
+    JSON.stringify(fenetrePour(undefined, FENETRE_DEFAUT, r, "chef_equipe")) === JSON.stringify(chef));
+  check("rôle : la casse et l'apostrophe du libellé saisi n'importent pas",
+    JSON.stringify(fenetrePour("", FENETRE_DEFAUT, [{ ...r[0], poste: "chef d’equipe" }], "chef_equipe")) === JSON.stringify(chef));
+  check("rôle : le POSTE prime sur le rôle (plus précis)",
+    fenetrePour("Agent d'accueil", FENETRE_DEFAUT, r, "chef_equipe").ouverture === 8);
+  check("rôle : un rôle sans règle retombe sur la générale",
+    JSON.stringify(fenetrePour(undefined, FENETRE_DEFAUT, r, "employe")) === JSON.stringify(FENETRE_DEFAUT));
+  check("rôle : la dispense de niveau prime toujours",
+    evaluerFenetre(new Date("2026-12-09T02:00:00Z"), { niveau: 5, role: "chef_equipe" }, { defaut: FENETRE_DEFAUT, regles: r }).dispense === true);
+  check("rôle : un chef d'équipe hors de SA fenêtre décalée est bien hors fenêtre",
+    evaluerFenetre(new Date("2026-12-09T08:00:00Z"), { niveau: 2, role: "chef_equipe" }, { defaut: FENETRE_DEFAUT, regles: r }).horsFenetre === true);
+  check("rôle : … et dans sa fenêtre à 22 h (Douala), où la générale serait fermée",
+    evaluerFenetre(new Date("2026-12-09T21:00:00Z"), { niveau: 2, role: "chef_equipe" }, { defaut: FENETRE_DEFAUT, regles: r }).horsFenetre === false);
+}
+
+// --- Cibles explicites : membre, poste, service, rôle (09/12/2026) ---
+{
+  const R = (x: Partial<RegleFenetrePoste>): RegleFenetrePoste => ({ poste: "x", ouverture: 8, fermeture: 20, samedi: false, ...x });
+  const regles = [
+    R({ poste: "Chef d'équipe", cible: "role", ouverture: 1 }),
+    R({ poste: "IMAGERIE RADIO", cible: "service", cibleId: "svc1", ouverture: 2 }),
+    R({ poste: "Technicien Radio", cible: "poste", ouverture: 3 }),
+    R({ poste: "Brice TSOBZE", cible: "membre", cibleId: "u1", ouverture: 4 }),
+  ];
+  const brice = { membreId: "u1", role: "chef_equipe", poste: "Technicien Radio", serviceId: "svc1" };
+  check("précédence : le MEMBRE l'emporte sur tout", regleApplicable(brice, regles) === 3);
+  check("précédence : puis le POSTE", regleApplicable({ ...brice, membreId: "u2" }, regles) === 2);
+  check("précédence : puis le SERVICE", regleApplicable({ ...brice, membreId: "u2", poste: null }, regles) === 1);
+  check("précédence : puis le RÔLE", regleApplicable({ ...brice, membreId: "u2", poste: null, serviceId: null }, regles) === 0);
+  check("précédence : rien ne correspond → -1", regleApplicable({ membreId: "u9", role: "employe" }, regles) === -1);
+  check("service : comparé par IDENTIFIANT, pas par libellé",
+    regleApplicable({ serviceId: "svc2" }, [R({ poste: "IMAGERIE RADIO", cible: "service", cibleId: "svc1" })]) === -1);
+  check("membre : un homonyme d'un autre membre n'est pas visé",
+    regleApplicable({ membreId: "u2", poste: "Brice TSOBZE" }, [R({ poste: "Brice TSOBZE", cible: "membre", cibleId: "u1" })]) === -1);
+  check("règle historique (sans cible) : toujours comparée au poste…",
+    regleApplicable({ poste: "agent d’accueil" }, [R({ poste: "Agent d'accueil" })]) === 0);
+  check("… et au rôle, comme avant", regleApplicable({ role: "chef_equipe" }, [R({ poste: "Chef d'équipe" })]) === 0);
+  check("une règle de RÔLE explicite ne vise pas un poste homonyme",
+    regleApplicable({ poste: "Comptable", role: "employe" }, [R({ poste: "Comptable", cible: "role" })]) === -1);
+  check("unicité : rôle et poste de même libellé sont deux cibles distinctes",
+    cleRegle(R({ poste: "Comptable", cible: "role" })) !== cleRegle(R({ poste: "Comptable", cible: "poste" })));
+  check("unicité : une règle historique et un poste explicite de même libellé se confondent",
+    cleRegle(R({ poste: "Comptable" })) === cleRegle(R({ poste: "comptable", cible: "poste" })));
+  check("evaluerFenetre : un membre visé reçoit SA fenêtre",
+    evaluerFenetre(new Date("2026-12-09T03:30:00Z"), { niveau: 2, membreId: "u1" }, { defaut: FENETRE_DEFAUT, regles: [R({ poste: "B", cible: "membre", cibleId: "u1", ouverture: 4, fermeture: 6 })] }).horsFenetre === false);
+}
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); } else console.log("\nTous les tests passent.");

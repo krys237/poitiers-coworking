@@ -28,6 +28,9 @@ const SOCIETE = v.union(v.literal("SESAME"), v.literal("SOFINA"), v.literal("SGC
  */
 export const regleFenetrePosteV = v.object({
   poste: v.string(), ouverture: v.number(), fermeture: v.number(), samedi: v.boolean(),
+  // Ciblage explicite (09/12/2026) — absent = règle historique, comparée au poste puis au rôle.
+  cible: v.optional(v.union(v.literal("membre"), v.literal("poste"), v.literal("service"), v.literal("role"))),
+  cibleId: v.optional(v.string()),   // id du membre ou du service visé
 });
 
 export default defineSchema({
