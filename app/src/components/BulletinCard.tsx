@@ -13,6 +13,7 @@
  */
 import { num } from "../lib/format";
 import { libellePeriodesConges } from "../../convex/lib/absences";
+import { ligneVisibleSurBulletin } from "../../convex/lib/paie";
 import { Feuille, EnTeteDocument, TableauDocument, CasesDocument, CaseDocument } from "./documents/feuille";
 
 type Ligne = { code?: string; libelle: string; base?: number; taux?: number; gain?: number; retenue?: number; chargePatronale?: number };
@@ -27,7 +28,8 @@ const jours = (n?: number) => (n === undefined || n === null ? "—" : `${n.toLo
 export function BulletinCard({ b, entreprise, page }: { b: any; entreprise: any; page?: string }) {
   const d = b.details ?? {};
   const gains: Ligne[] = b.lignesGain ?? [];
-  const cotis: Ligne[] = b.cotisations ?? [];
+  // La mutuelle est retenue mais n'apparaît pas sur le bulletin (arbitrage RH du 09/12/2026).
+  const cotis: Ligne[] = (b.cotisations ?? []).filter(ligneVisibleSurBulletin);
   // Cotisations et impôts = lignes codées ; autres retenues = lignes sans code (sanctions, absences, dettes, acompte, mutuelle, RETENUE libres).
   const codees = cotis.filter((c) => c.code && c.code !== "RETENUE" && c.code !== "MUT");
   const autres = cotis.filter((c) => !c.code || c.code === "RETENUE" || c.code === "MUT");
