@@ -50,6 +50,7 @@ test_job:
     - npm run test:transport
     - npm run test:push
     - npm run test:rappels
+    - npm run test:piecesJointes
     - npm run test:servicesNotifs
     # RH, paie et actes
     - npm run test:vuerh

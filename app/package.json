@@ -55,7 +55,8 @@
     "test:rappels": "node --experimental-strip-types tests/rappels.test.ts",
     "test:servicesNotifs": "node --experimental-strip-types tests/services.test.ts",
     "proxy": "node api-proxy/server.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:piecesJointes": "node --experimental-strip-types tests/piecesJointes.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",
