@@ -1,4 +1,4 @@
-import { estJourOuvrable, estDansFenetre, finFenetre, prochaineOuverture, instantDouala, dateDouala, pointsPour, pointsDuJour, heureDouala, dispenseDeFenetre, NIVEAU_DISPENSE_FENETRE, normaliserPoste, fenetrePour, evaluerFenetre, FENETRE_DEFAUT, type RegleFenetrePoste } from "../convex/lib/fenetre.ts";
+import { regleApplicable, cleRegle, estJourOuvrable, estDansFenetre, finFenetre, prochaineOuverture, instantDouala, dateDouala, pointsPour, pointsDuJour, heureDouala, dispenseDeFenetre, NIVEAU_DISPENSE_FENETRE, normaliserPoste, fenetrePour, evaluerFenetre, FENETRE_DEFAUT, type RegleFenetrePoste } from "../convex/lib/fenetre.ts";
 
 let echecs = 0;
 const check = (nom: string, cond: boolean, detail?: unknown) => { if (cond) console.log(`  ok  ${nom}`); else { console.error(`  KO  ${nom}`, detail ?? ""); echecs++; } };
@@ -111,6 +111,38 @@ check("evaluerFenetre : fenêtre renvoyée même en dispense = celle qui se sera
     evaluerFenetre(new Date("2026-12-09T08:00:00Z"), { niveau: 2, role: "chef_equipe" }, { defaut: FENETRE_DEFAUT, regles: r }).horsFenetre === true);
   check("rôle : … et dans sa fenêtre à 22 h (Douala), où la générale serait fermée",
     evaluerFenetre(new Date("2026-12-09T21:00:00Z"), { niveau: 2, role: "chef_equipe" }, { defaut: FENETRE_DEFAUT, regles: r }).horsFenetre === false);
+}
+
+// --- Cibles explicites : membre, poste, service, rôle (09/12/2026) ---
+{
+  const R = (x: Partial<RegleFenetrePoste>): RegleFenetrePoste => ({ poste: "x", ouverture: 8, fermeture: 20, samedi: false, ...x });
+  const regles = [
+    R({ poste: "Chef d'équipe", cible: "role", ouverture: 1 }),
+    R({ poste: "IMAGERIE RADIO", cible: "service", cibleId: "svc1", ouverture: 2 }),
+    R({ poste: "Technicien Radio", cible: "poste", ouverture: 3 }),
+    R({ poste: "Brice TSOBZE", cible: "membre", cibleId: "u1", ouverture: 4 }),
+  ];
+  const brice = { membreId: "u1", role: "chef_equipe", poste: "Technicien Radio", serviceId: "svc1" };
+  check("précédence : le MEMBRE l'emporte sur tout", regleApplicable(brice, regles) === 3);
+  check("précédence : puis le POSTE", regleApplicable({ ...brice, membreId: "u2" }, regles) === 2);
+  check("précédence : puis le SERVICE", regleApplicable({ ...brice, membreId: "u2", poste: null }, regles) === 1);
+  check("précédence : puis le RÔLE", regleApplicable({ ...brice, membreId: "u2", poste: null, serviceId: null }, regles) === 0);
+  check("précédence : rien ne correspond → -1", regleApplicable({ membreId: "u9", role: "employe" }, regles) === -1);
+  check("service : comparé par IDENTIFIANT, pas par libellé",
+    regleApplicable({ serviceId: "svc2" }, [R({ poste: "IMAGERIE RADIO", cible: "service", cibleId: "svc1" })]) === -1);
+  check("membre : un homonyme d'un autre membre n'est pas visé",
+    regleApplicable({ membreId: "u2", poste: "Brice TSOBZE" }, [R({ poste: "Brice TSOBZE", cible: "membre", cibleId: "u1" })]) === -1);
+  check("règle historique (sans cible) : toujours comparée au poste…",
+    regleApplicable({ poste: "agent d’accueil" }, [R({ poste: "Agent d'accueil" })]) === 0);
+  check("… et au rôle, comme avant", regleApplicable({ role: "chef_equipe" }, [R({ poste: "Chef d'équipe" })]) === 0);
+  check("une règle de RÔLE explicite ne vise pas un poste homonyme",
+    regleApplicable({ poste: "Comptable", role: "employe" }, [R({ poste: "Comptable", cible: "role" })]) === -1);
+  check("unicité : rôle et poste de même libellé sont deux cibles distinctes",
+    cleRegle(R({ poste: "Comptable", cible: "role" })) !== cleRegle(R({ poste: "Comptable", cible: "poste" })));
+  check("unicité : une règle historique et un poste explicite de même libellé se confondent",
+    cleRegle(R({ poste: "Comptable" })) === cleRegle(R({ poste: "comptable", cible: "poste" })));
+  check("evaluerFenetre : un membre visé reçoit SA fenêtre",
+    evaluerFenetre(new Date("2026-12-09T03:30:00Z"), { niveau: 2, membreId: "u1" }, { defaut: FENETRE_DEFAUT, regles: [R({ poste: "B", cible: "membre", cibleId: "u1", ouverture: 4, fermeture: 6 })] }).horsFenetre === false);
 }
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); } else console.log("\nTous les tests passent.");

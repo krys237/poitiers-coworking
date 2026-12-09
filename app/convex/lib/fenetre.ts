@@ -83,8 +83,47 @@ export function dureeLisible(ms: number): string {
 // puisse avoir son propre créneau (un agent d'accueil et un technicien de garde n'ont pas les
 // mêmes horaires) sans perdre la dispense de niveau, qui doit continuer à primer sur tout.
 
-/** Une fenêtre horaire propre à un poste (texte libre, voir normaliserPoste). */
-export interface RegleFenetrePoste { poste: string; ouverture: number; fermeture: number; samedi: boolean }
+/**
+ * Une fenêtre horaire propre à une cible. `poste` porte toujours le LIBELLÉ affiché (texte libre
+ * historique, voir normaliserPoste). Depuis le 09/12/2026, `cible` dit ce qu'il désigne — un
+ * membre, un poste, un service ou un rôle — et `cibleId` l'identifiant du membre ou du service.
+ * Sans `cible`, la règle garde son comportement d'avant : comparée au poste, puis au rôle.
+ */
+export type CibleFenetre = "membre" | "poste" | "service" | "role";
+export interface RegleFenetrePoste {
+  poste: string; ouverture: number; fermeture: number; samedi: boolean;
+  cible?: CibleFenetre; cibleId?: string;
+}
+
+/** Ce qu'il faut savoir d'un membre pour lui trouver sa règle. */
+export interface MembreFenetre { poste?: string | null; role?: string | null; membreId?: string | null; serviceId?: string | null }
+
+/** Clé d'unicité d'une règle : deux règles de même clé se disputeraient la priorité. */
+export function cleRegle(r: RegleFenetrePoste): string {
+  if (r.cible === "membre" || r.cible === "service") return `${r.cible}:${r.cibleId ?? normaliserPoste(r.poste)}`;
+  return `${r.cible === "role" ? "role" : "poste"}:${normaliserPoste(r.poste)}`;
+}
+
+/**
+ * L'index de la règle qui s'applique à un membre, ou -1. Du plus précis au plus large :
+ * MEMBRE, puis POSTE, puis SERVICE, puis RÔLE. Une règle historique (sans `cible`) compte comme
+ * poste ET comme rôle, à ces deux rangs — exactement son comportement d'avant.
+ */
+export function regleApplicable(m: MembreFenetre, regles: RegleFenetrePoste[]): number {
+  const poste = normaliserPoste(m.poste);
+  const libelleRole = normaliserPoste(m.role ? (LIBELLE as Record<string, string>)[m.role] : "");
+  const rangs: ((r: RegleFenetrePoste) => boolean)[] = [
+    (r) => r.cible === "membre" && !!m.membreId && r.cibleId === m.membreId,
+    (r) => (r.cible === "poste" || !r.cible) && !!poste && normaliserPoste(r.poste) === poste,
+    (r) => r.cible === "service" && !!m.serviceId && r.cibleId === m.serviceId,
+    (r) => (r.cible === "role" || !r.cible) && !!libelleRole && normaliserPoste(r.poste) === libelleRole,
+  ];
+  for (const correspond of rangs) {
+    const i = regles.findIndex(correspond);
+    if (i >= 0) return i;
+  }
+  return -1;
+}
 
 // `users.poste` est un texte libre saisi à la main, sans référentiel : deux saisies comme
 // "Agent d'accueil" et "agent d’accueil" (apostrophe typographique) doivent désigner la même
@@ -110,11 +149,10 @@ export function normaliserPoste(s: string | undefined | null): string {
 // puis au LIBELLÉ de son rôle. Le poste prime : il est plus précis.
 export function fenetrePour(
   poste: string | undefined | null, defaut: Fenetre, regles: RegleFenetrePoste[],
-  role?: string | null,
+  role?: string | null, extra?: { membreId?: string | null; serviceId?: string | null },
 ): Fenetre {
-  const trouver = (cle: string) => (cle ? regles.find((r) => normaliserPoste(r.poste) === cle) : undefined);
-  const libelleRole = role ? (LIBELLE as Record<string, string>)[role] : undefined;
-  const regle = trouver(normaliserPoste(poste)) ?? trouver(normaliserPoste(libelleRole));
+  const i = regleApplicable({ poste, role, ...extra }, regles);
+  const regle = i >= 0 ? regles[i] : undefined;
   return regle ? { ouverture: regle.ouverture, fermeture: regle.fermeture, samedi: regle.samedi } : defaut;
 }
 
@@ -123,10 +161,11 @@ export function fenetrePour(
 // erreur, évaluer la fenêtre de poste avant la dispense de niveau.
 export function evaluerFenetre(
   d: Date,
-  membre: { niveau: number; poste?: string | null; role?: string | null },
+  membre: { niveau: number } & MembreFenetre,
   reglage: { defaut: Fenetre; regles: RegleFenetrePoste[] },
 ): { dispense: boolean; fenetre: Fenetre; horsFenetre: boolean } {
-  const fenetre = fenetrePour(membre.poste, reglage.defaut, reglage.regles, membre.role);
+  const fenetre = fenetrePour(membre.poste, reglage.defaut, reglage.regles, membre.role,
+    { membreId: membre.membreId, serviceId: membre.serviceId });
   if (dispenseDeFenetre(membre.niveau)) return { dispense: true, fenetre, horsFenetre: false };
   return { dispense: false, fenetre, horsFenetre: !estDansFenetre(d, fenetre) };
 }

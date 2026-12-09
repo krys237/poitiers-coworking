@@ -22,7 +22,7 @@ import { Building2Icon, LockIcon, PlusIcon, RotateCcwIcon, SaveIcon, ShieldCheck
 import { api } from "../../convex/_generated/api";
 import { DESCRIPTION, LIBELLE, MODULES, NIVEAU, ROLES_ORDONNES, droitsEffectifs, estVerrouille, normaliser, type Action, type Cellule, type Exception, type Module, type Role, type SurchargeRole } from "../../convex/rbac";
 import { REGLAGES_DEFAUT, reglagesDe, validerReglages, type Reglages } from "../../convex/lib/reglages";
-import { normaliserPoste, type RegleFenetrePoste } from "../../convex/lib/fenetre";
+import { normaliserPoste, type CibleFenetre, type RegleFenetrePoste } from "../../convex/lib/fenetre";
 import { MODELE_DEFAUT } from "../../convex/lib/courrier";
 import { SOCIETES } from "../../convex/lib/societes";
 import { messageErreur, num } from "@/lib/format";
@@ -175,19 +175,28 @@ export function Parametres() {
   // `users.poste` est un texte libre sans référentiel : le champ précharge les postes RÉELLEMENT
   // utilisés en base (requête `postesUtilises`, Lot C2) plutôt qu'une liste écrite en dur.
   const postesUtilises = useQuery(api.parametres.postesUtilises);
-  // Les RÔLES sont proposés aussi (09/12/2026) : « Chef d'équipe » est un rôle, pas un poste, et la
-  // plupart des membres n'ont aucun poste renseigné. Une règle portant un libellé de rôle vise tous
-  // les membres de ce rôle sans règle de poste (convex/lib/fenetre.fenetrePour).
+  // Tout ce qu'une règle peut viser (09/12/2026) : un MEMBRE, un POSTE saisi, un SERVICE ou un RÔLE.
+  // « Chef d'équipe » est un rôle, et la plupart des membres n'ont pas de poste : la liste des seuls
+  // postes ne permettait de viser presque personne. Chaque option porte sa cible ; le moteur applique
+  // la plus précise (convex/lib/fenetre.regleApplicable).
+  const cibles = useQuery(api.parametres.ciblesFenetres);
   const libellesRoles = React.useMemo(() => ROLES_ORDONNES.map((r) => LIBELLE[r]), []);
-  const optionsPostes = React.useMemo<OptionAutocomplete[]>(
+  type OptionCible = OptionAutocomplete & { cible: CibleFenetre; cibleId?: string };
+  const optionsPostes = React.useMemo<OptionCible[]>(
     () => [
-      ...libellesRoles.map((l) => ({ valeur: l, libelle: l, note: "rôle" })),
-      ...(postesUtilises ?? [])
-        .filter((p) => !libellesRoles.some((l) => normaliserPoste(l) === normaliserPoste(p)))
-        .map((poste) => ({ valeur: poste, libelle: poste, note: "poste" })),
+      ...(cibles?.membres ?? []).map((m) => ({
+        valeur: m.nom, libelle: m.nom, note: "membre", cible: "membre" as const, cibleId: m.id,
+        recherche: `${m.poste ?? ""} ${LIBELLE[m.role as Role] ?? ""}`,
+      })),
+      ...(cibles?.services ?? []).map((x) => ({ valeur: x.nom, libelle: x.nom, note: "service", cible: "service" as const, cibleId: x.id })),
+      ...(postesUtilises ?? []).map((p) => ({ valeur: p, libelle: p, note: "poste", cible: "poste" as const })),
+      ...libellesRoles.map((l) => ({ valeur: l, libelle: l, note: "rôle", cible: "role" as const })),
     ],
-    [postesUtilises, libellesRoles],
+    [cibles, postesUtilises, libellesRoles],
   );
+  // Combien de membres chaque règle touche réellement, sur les règles EN COURS d'édition.
+  const couverture = useQuery(api.parametres.couvertureFenetres, r ? { regles: r.crFenetresParPoste } : "skip");
+  const LIBELLE_CIBLE: Record<CibleFenetre, string> = { membre: "membre", poste: "poste", service: "service", role: "rôle" };
   const majRegle = (i: number, patch: Partial<RegleFenetrePoste>) =>
     setR((x) => (x ? { ...x, crFenetresParPoste: x.crFenetresParPoste.map((g, j) => (j === i ? { ...g, ...patch } : g)) } : x));
   // Une règle nouvellement ajoutée démarre sur les horaires généraux actuels : il n'y a alors
@@ -205,6 +214,8 @@ export function Parametres() {
   const [postesConfirmes, setPostesConfirmes] = React.useState<Set<string>>(new Set());
   const verifierPoste = (i: number) => {
     const poste = r?.crFenetresParPoste[i]?.poste.trim();
+    // Une cible choisie dans la liste est connue par construction : rien à confirmer.
+    if (r?.crFenetresParPoste[i]?.cible) return;
     if (!r || !poste || postesUtilises === undefined) return; // liste pas encore chargée : rien à comparer
     const cle = normaliserPoste(poste);
     const connu = postesUtilises.some((p) => normaliserPoste(p) === cle)
@@ -433,8 +444,8 @@ export function Parametres() {
                 <div className="mt-4 space-y-2 border-t border-filet pt-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-xs font-semibold text-encre">Fenêtres par poste ou par rôle</h3>
-                      <p className="text-2xs text-encre-douce">Remplace la fenêtre générale ci-dessus. Une règle de poste prime sur une règle de rôle. Niveau ≥ 5 : toujours dispensé.</p>
+                      <h3 className="text-xs font-semibold text-encre">Fenêtres par membre, poste, service ou rôle</h3>
+                      <p className="text-2xs text-encre-douce">Remplace la fenêtre générale ci-dessus. La règle la plus précise s'applique : membre, puis poste, puis service, puis rôle. Niveau ≥ 5 : toujours dispensé.</p>
                     </div>
                     <Button type="button" variant="outline" size="sm" onClick={ajouterRegle}>
                       <PlusIcon /> Ajouter une règle
@@ -450,14 +461,29 @@ export function Parametres() {
                       {r.crFenetresParPoste.map((regle, i) => (
                         <div key={i} className="grid grid-cols-[1fr_5rem_5rem_auto_auto] items-end gap-2 rounded-lg border border-filet bg-papier/40 p-2.5">
                           <div onBlur={() => verifierPoste(i)}>
-                            <label className="mb-1 block text-2xs font-semibold text-encre-douce">Poste ou rôle</label>
+                            <label className="mb-1 block text-2xs font-semibold text-encre-douce">S'applique à</label>
                             <ChampAutocomplete
                               valeur={regle.poste}
                               options={optionsPostes}
-                              onChange={(v) => majRegle(i, { poste: v })}
-                              placeholder="Ex. Chef d'équipe, Agent d'accueil"
-                              ariaLabel={`Poste de la règle ${i + 1}`}
+                              onChange={(v, option) => {
+                                const o = option as OptionCible | undefined;
+                                // Choisie dans la liste : la cible et son identifiant suivent. Tapée à la
+                                // main : texte libre, comparé au poste puis au rôle comme avant.
+                                majRegle(i, o ? { poste: o.libelle, cible: o.cible, cibleId: o.cibleId } : { poste: v, cible: undefined, cibleId: undefined });
+                              }}
+                              placeholder="Un membre, un poste, un service, un rôle…"
+                              ariaLabel={`Cible de la règle ${i + 1}`}
                             />
+                            <span className="mt-1 flex items-center gap-1.5 text-[10px] text-encre-pale">
+                              {regle.cible ? LIBELLE_CIBLE[regle.cible] : "poste ou rôle (saisie libre)"}
+                              {couverture ? (
+                                couverture.parRegle[i] ? (
+                                  <span className="text-ocean-profond">· {couverture.parRegle[i]} membre{couverture.parRegle[i] > 1 ? "s" : ""}</span>
+                                ) : (
+                                  <span className="font-semibold text-carmin" title="Aucun membre actif n'est concerné : vérifiez la cible, ou rattachez les membres à ce service.">· aucun membre concerné</span>
+                                )
+                              ) : null}
+                            </span>
                           </div>
                           <div>
                             <label className="mb-1 block text-2xs font-semibold text-encre-douce">Ouverture</label>

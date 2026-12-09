@@ -1,5 +1,5 @@
 import type { RegleFenetrePoste } from "./fenetre.ts";
-import { normaliserPoste } from "./fenetre.ts";
+import { cleRegle } from "./fenetre.ts";
 
 // Réglages de fonctionnement de l'ERP (logique PURE, importable par les pages).
 //
@@ -121,12 +121,14 @@ export function validerReglages(r: Reglages): string[] {
   const postesVus = new Set<string>();
   for (const regle of r.crFenetresParPoste) {
     const poste = (regle.poste ?? "").trim();
-    if (!poste) { e.push("Chaque règle de fenêtre par poste doit préciser un poste."); continue; }
+    if (!poste) { e.push("Chaque règle de fenêtre doit préciser à qui elle s'applique."); continue; }
+    if ((regle.cible === "membre" || regle.cible === "service") && !regle.cibleId)
+      e.push(`« ${poste} » : ${regle.cible === "membre" ? "membre" : "service"} à choisir dans la liste.`);
     if (!entier(regle.ouverture) || regle.ouverture < 0 || regle.ouverture > 23) e.push(`Poste « ${poste} » : l'heure d'ouverture doit être entre 0 et 23.`);
     if (!entier(regle.fermeture) || regle.fermeture < 1 || regle.fermeture > 24) e.push(`Poste « ${poste} » : l'heure de fermeture doit être entre 1 et 24.`);
     if (regle.fermeture <= regle.ouverture) e.push(`Poste « ${poste} » : la fenêtre doit se fermer après son ouverture.`);
-    const cle = normaliserPoste(poste);
-    if (postesVus.has(cle)) e.push(`Le poste « ${poste} » a déjà une règle de fenêtre : une seule règle par poste.`);
+    const cle = cleRegle(regle);
+    if (postesVus.has(cle)) e.push(`« ${poste} » a déjà une règle de fenêtre : une seule règle par cible.`);
     postesVus.add(cle);
   }
   if (!entier(r.verrouFinancierMin) || r.verrouFinancierMin < 1 || r.verrouFinancierMin > 240) e.push("Durée du verrou financier : entre 1 et 240 minutes.");
