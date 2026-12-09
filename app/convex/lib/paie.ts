@@ -580,3 +580,14 @@ export function baremeDepuisDocument(b: any): Bareme {
     ...(b.rubriques ? { rubriques: b.rubriques } : {}),
   };
 }
+
+/**
+ * Une ligne de retenue s'affiche-t-elle sur le BULLETIN remis au salarié ?
+ *
+ * La mutuelle est retenue (elle entre dans le total des retenues et réduit le net) mais n'apparaît
+ * pas sur le bulletin : arbitrage de la RH du 09/12/2026, avec l'option « B » de la mutuelle. Le
+ * total des retenues et le net restent les montants RÉELS — ils ne se retrouvent donc plus en
+ * additionnant les seules lignes affichées, et c'est assumé. Règle unique pour le PDF, l'e-mail du
+ * courrier de paie et l'écran.
+ */
+export const ligneVisibleSurBulletin = (c: { libelle: string }) => !c.libelle.trim().toLowerCase().startsWith("mutuelle");

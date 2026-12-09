@@ -1,5 +1,6 @@
 // Rendu PUR du courrier de paie : lettre depuis un modèle + e-mail HTML (lettre + bulletin).
 import type { BulletinPeriode } from "./calculBulletins";
+import { ligneVisibleSurBulletin } from "./paie.ts";
 
 export const MODELE_DEFAUT =
 `Madame, Monsieur {nom},
@@ -37,7 +38,7 @@ export function htmlEmail(args: { lettre: string; bulletin: BulletinPeriode; per
   const td = `style="padding:5px 8px;border-bottom:1px solid #e5ebe2;font-size:12px"`;
   const tdn = `style="padding:5px 8px;border-bottom:1px solid #e5ebe2;font-size:12px;text-align:right"`;
   const gains = b.lignesGain.map((l) => `<tr><td ${td}>${l.code}</td><td ${td}>${esc(l.libelle)}</td><td ${tdn}>${num(l.gain)}</td></tr>`).join("");
-  const cots = b.cotisations.filter((c) => c.retenue || c.chargePatronale).map((c) =>
+  const cots = b.cotisations.filter((c) => (c.retenue || c.chargePatronale) && ligneVisibleSurBulletin(c)).map((c) =>
     `<tr><td ${td}>${c.code}</td><td ${td}>${esc(c.libelle)}</td><td ${tdn}>${c.taux ? c.taux + "%" : ""}</td><td ${tdn}>${c.retenue ? num(c.retenue) : ""}</td><td ${tdn}>${c.chargePatronale ? num(c.chargePatronale) : ""}</td></tr>`).join("");
 
   return `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#16222e;max-width:720px;margin:0 auto;padding:20px">

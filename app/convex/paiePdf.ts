@@ -8,6 +8,7 @@ import { v } from "convex/values";
 import { PDFDocument, StandardFonts, rgb, PDFFont, PDFPage } from "pdf-lib";
 import { libellePeriode, nomFichierPdf } from "./lib/periode";
 import { libellePeriodesConges } from "./lib/absences";
+import { ligneVisibleSurBulletin } from "./lib/paie";
 import { modeDocument, clesDocumentDeLEnvironnement } from "./lib/transportDocument";
 
 // Les polices standard PDF n'encodent que Latin-1 : on remplace le reste (—, …, espaces fines…).
@@ -190,8 +191,11 @@ async function buildPdf(input: BulletinPdfInput): Promise<Uint8Array> {
   groupe("Gains");
   for (const g of b.lignesGain) ligne(g.code, g.libelle, g.base || null, "", g.gain, null, null);
   ligne("", "TOTAL BRUT (Total 1)", b.brut, "", b.brut, null, null, true);
-  const codees = b.cotisations.filter((c) => c.code && c.code !== "RETENUE" && c.code !== "MUT");
-  const autres = b.cotisations.filter((c) => !c.code || c.code === "RETENUE" || c.code === "MUT");
+  // La mutuelle est retenue mais n'est pas affichée (arbitrage RH du 09/12/2026) ; les totaux, eux,
+  // restent les montants réels (voir `ligneVisibleSurBulletin`).
+  const visibles = b.cotisations.filter(ligneVisibleSurBulletin);
+  const codees = visibles.filter((c) => c.code && c.code !== "RETENUE" && c.code !== "MUT");
+  const autres = visibles.filter((c) => !c.code || c.code === "RETENUE" || c.code === "MUT");
   groupe("Cotisations et impôts");
   let patronal = 0, retenues = 0;
   for (const c of b.cotisations) { patronal += c.chargePatronale; retenues += c.retenue; }

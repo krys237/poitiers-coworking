@@ -311,6 +311,8 @@ son `src/lib/payroll.ts` et `src/components/bulletin-a4.tsx` font foi. Alignemen
   CAC 10 % de l'IRPP ; **TDL** barème sur le salaire de base, **RAV** barème sur la base taxable (interrupteurs `tdlActif`/`ravActif` du barème) ;
   charges salariales = CNPS + IRPP + CAC + TDL + RAV + CFC ; « Acompte / dette / impôts & CNPS » = acompte + charges salariales ;
   Total 2 = Total 1 − (charges salariales + sanctions + absences (FCFA) + dettes de soins + acompte + mutuelle + charges du registre) ; net = max(0, Total 2).
+- **Mutuelle masquée sur le bulletin** (RH, 09/12/2026) : retenue et comptée dans le total des retenues, mais absente des lignes
+  affichées (PDF, e-mail, écran) — `lib/paie.ligneVisibleSurBulletin`. Le net ne se retrouve donc plus en additionnant les lignes.
 - **Règles datées du 08/12/2026** (barème du 01/12/2026, mois antérieurs inchangés) : **mutuelle = % × salaire de base du mois**
   (et non plus × Total 1, arbitrage RH option B) ; primes de présence **au prorata** des jours travaillés ; primes **reportées** du dernier
   mois saisi. Voir `Bareme.mutuelleSurSalaireBase`, `primesProratisees`, `primesReportees` dans `lib/paie.ts`.

@@ -1,6 +1,6 @@
 // Test de sanité du moteur de paie (sans framework) : `npm run test:paie`.
 // Hors du dossier convex/ : Convex bundle tout ce dossier comme fonctions serveur.
-import { computeBulletin, computeIrpp, BAREME_DEFAUT, TDL_BAREME, RAV_BAREME, baremeInf, CORRECTIONS_R2, correctionsR2Manquantes, baremeDepuisDocument } from "../convex/lib/paie.ts";
+import { computeBulletin, computeIrpp, BAREME_DEFAUT, TDL_BAREME, RAV_BAREME, baremeInf, CORRECTIONS_R2, correctionsR2Manquantes, baremeDepuisDocument, ligneVisibleSurBulletin } from "../convex/lib/paie.ts";
 import type { SaisieMois } from "../convex/lib/paie.ts";
 
 let echecs = 0;
@@ -156,6 +156,18 @@ check("RAV exonérée en deçà de 62 000 (C10)", baremeInf(RAV_BAREME, 61999) =
   check("mutuelle : sur 15 jours, la base est le salaire du mois (50 000 → 1 500)", quinze.details.mutuelle === 1500, quinze.details.mutuelle);
   check("mutuelle : la projection du barème transmet le réglage à l'écran",
     baremeDepuisDocument({ ...BAREME_DEFAUT }).mutuelleSurSalaireBase === true);
+}
+
+// --- Mutuelle retenue mais masquée sur le bulletin (arbitrage RH du 09/12/2026) ---
+{
+  const b = computeBulletin(100000, { ...vide, mutuellePct: 3 }, BAREME_DEFAUT);
+  const mut = b.cotisations.find((c) => c.libelle.startsWith("Mutuelle"))!;
+  check("bulletin : la ligne Mutuelle existe et retient bien 3 000", mut.retenue === 3000);
+  check("bulletin : elle n'est pas affichée", !ligneVisibleSurBulletin(mut));
+  check("bulletin : les autres lignes restent affichées",
+    b.cotisations.filter((c) => !c.libelle.startsWith("Mutuelle")).every(ligneVisibleSurBulletin));
+  check("bulletin : le total des retenues compte toujours la mutuelle",
+    b.totalRetenues === b.cotisations.reduce((t, c) => t + c.retenue, 0) && b.totalRetenues >= 3000);
 }
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); }
