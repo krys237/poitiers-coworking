@@ -5,8 +5,11 @@
 import {
   dispenseDeFenetre,
   estJourOuvrable,
+  fenetrePour,
   heureDouala,
   type Fenetre,
+  type MembreFenetre,
+  type RegleFenetrePoste,
 } from "./fenetre.ts";
 import { NIVEAU, type Droits, type Role } from "../rbac.ts";
 
@@ -64,6 +67,32 @@ export function membresARappelerCr(
       return true;
     })
     .map((m) => m.id);
+}
+
+/**
+ * Les rappels de compte rendu à émettre MAINTENANT, membre par membre, chacun selon SA fenêtre
+ * (09/12/2026). Avant, un seul passage était calculé sur la fenêtre générale et appliqué à tous :
+ * un membre dont la règle décalait le créneau était rappelé aux heures générales, avec la mauvaise
+ * heure de fermeture dans le message.
+ *
+ * Mêmes exclusions que `membresARappelerCr` (inactif, en attente, niveau ≥ 5, déjà déposé). Chaque
+ * membre reçoit l'heure de fermeture DE SA fenêtre. `forcer` impose le passage (recette).
+ */
+export function rappelsCrAEmettre(
+  now: Date,
+  membres: (MembrePourRappelCr & MembreFenetre)[],
+  auteursDejaDeposes: Set<string>,
+  reglage: { defaut: Fenetre; regles: RegleFenetrePoste[] },
+  forcer?: "ouverture" | "fermeture",
+): { id: string; passage: "ouverture" | "fermeture"; fermeture: number }[] {
+  const out: { id: string; passage: "ouverture" | "fermeture"; fermeture: number }[] = [];
+  for (const id of membresARappelerCr(membres, auteursDejaDeposes)) {
+    const m = membres.find((x) => x.id === id)!;
+    const fenetre = fenetrePour(m.poste, reglage.defaut, reglage.regles, m.role, { membreId: m.id, serviceId: m.serviceId });
+    const passage = forcer ?? passageRappelCr(now, fenetre);
+    if (passage) out.push({ id, passage, fermeture: fenetre.fermeture });
+  }
+  return out;
 }
 
 /**

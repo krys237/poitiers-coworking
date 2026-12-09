@@ -10,6 +10,7 @@ import {
   evaluerRappelCloturePaie,
   membresARappelerCr,
   passageRappelCr,
+  rappelsCrAEmettre,
   selectionnerPenseBetesAEcheance,
   validerPenseBete,
 } from "../convex/lib/rappels.ts";
@@ -135,6 +136,35 @@ verifie("S7-7. état declenche bloque la modification", pbs[2].etat !== "en_atte
 // S7-8. Borne de 100 par passage respectée.
 const pbs120 = Array.from({ length: 120 }, (_, i) => ({ id: String(i), etat: "en_attente", echeance: passeIso }));
 verifie("S7-8. borne de 100 par passage", selectionnerPenseBetesAEcheance(pbs120, maintenantIso).length === 100);
+
+// Rappels selon la fenêtre DE CHAQUE MEMBRE (09/12/2026). Générale 8 h – 20 h ; le chef d'équipe
+// (rôle) a un créneau décalé 12 h – 23 h. Mercredi 09/12/2026, Douala = UTC+1.
+{
+  const reglage = {
+    defaut: { ouverture: 8, fermeture: 20, samedi: false },
+    regles: [{ poste: "Chef d'équipe", cible: "role" as const, ouverture: 12, fermeture: 23, samedi: false }],
+  };
+  const membres = [
+    { id: "emp", role: "employe" as Role, actif: true, enAttente: false },
+    { id: "chef", role: "chef_equipe" as Role, actif: true, enAttente: false },
+  ];
+  const a = (utc: string) => rappelsCrAEmettre(new Date(utc), membres, new Set(), reglage);
+  const h8 = a("2026-12-09T07:10:00Z");
+  verifie("CR-fenêtre 8 h : l'employé reçoit son rappel d'ouverture", h8.some((x) => x.id === "emp" && x.passage === "ouverture"));
+  verifie("CR-fenêtre 8 h : PAS le chef d'équipe (créneau à 12 h)", !h8.some((x) => x.id === "chef"));
+  const h12 = a("2026-12-09T11:05:00Z");
+  verifie("CR-fenêtre 12 h : le chef d'équipe reçoit son rappel d'ouverture", h12.some((x) => x.id === "chef" && x.passage === "ouverture"));
+  verifie("CR-fenêtre 12 h : l'employé n'est pas rappelé", !h12.some((x) => x.id === "emp"));
+  const h1930 = a("2026-12-09T18:40:00Z");
+  verifie("CR-fenêtre 19 h 30 : l'employé, rappel avant 20 h", h1930.some((x) => x.id === "emp" && x.passage === "fermeture" && x.fermeture === 20));
+  verifie("CR-fenêtre 19 h 30 : pas le chef d'équipe (ferme à 23 h)", !h1930.some((x) => x.id === "chef"));
+  const h2230 = a("2026-12-09T21:35:00Z");
+  verifie("CR-fenêtre 22 h 30 : le chef d'équipe, rappel qui annonce 23 h", h2230.some((x) => x.id === "chef" && x.passage === "fermeture" && x.fermeture === 23));
+  verifie("CR-fenêtre : déjà déposé → aucun rappel", rappelsCrAEmettre(new Date("2026-12-09T11:05:00Z"), membres, new Set(["chef"]), reglage).length === 0);
+  verifie("CR-fenêtre : passage forcé → chacun avec SA fermeture",
+    JSON.stringify(rappelsCrAEmettre(new Date("2026-12-09T03:00:00Z"), membres, new Set(), reglage, "fermeture").map((x) => x.fermeture).sort()) === JSON.stringify([20, 23]));
+  verifie("CR-fenêtre : dimanche → personne", rappelsCrAEmettre(new Date("2026-12-13T07:10:00Z"), membres, new Set(), reglage).length === 0);
+}
 
 console.log(`rappels : ${ok} contrôles OK, ${ko} échec(s)`);
 if (ko) process.exit(1);

@@ -16,8 +16,7 @@ import {
   destinatairesEscalade,
   evaluerPalierDossier,
   evaluerRappelCloturePaie,
-  membresARappelerCr,
-  passageRappelCr,
+  rappelsCrAEmettre,
 } from "./lib/rappels";
 import { notifier } from "./notifications";
 import { lireReglages } from "./parametres";
@@ -42,43 +41,51 @@ async function siPasDejaEmis(
   return true;
 }
 
-/** 3.1 Compte rendu non déposé : à l'ouverture du créneau et 30 min avant fermeture (Douala). */
+/**
+ * 3.1 Compte rendu non déposé : à l'ouverture du créneau et 30 min avant fermeture (Douala) — le
+ * créneau DE CHAQUE MEMBRE depuis le 09/12/2026 (règles par membre, poste, service ou rôle, voir
+ * `lib/rappels.rappelsCrAEmettre`). Le cron passe toutes les 30 min : chaque membre est rappelé au
+ * passage qui correspond à SA fenêtre.
+ */
 export const comptesRendus = internalMutation({
   args: { forcerPassage: v.optional(v.union(v.literal("ouverture"), v.literal("fermeture"))) },
   handler: async (ctx, a) => {
     const now = new Date();
     const reglages = await lireReglages(ctx);
-    const fenetre = {
-      ouverture: reglages.crHeureOuverture,
-      fermeture: reglages.crHeureFermeture,
-      samedi: reglages.crSamedi,
+    const reglage = {
+      defaut: { ouverture: reglages.crHeureOuverture, fermeture: reglages.crHeureFermeture, samedi: reglages.crSamedi },
+      regles: reglages.crFenetresParPoste,
     };
-
-    const passage = a.forcerPassage ?? passageRappelCr(now, fenetre);
-    if (!passage) return { passage: null, rappeles: 0 };
-
     const jour = dateDouala(now);
-    const heureFermeture = `${String(fenetre.fermeture).padStart(2, "0")}h00`;
 
-    // Lectures uniques : jamais `vueSuperviseur` ni requête dans une boucle.
-    const [duJour, utilisateurs] = await Promise.all([
+    // Lectures uniques : jamais `vueSuperviseur` ni requête dans une boucle. Les fiches employés ne
+    // servent qu'au service d'un membre qui n'en porte pas lui-même (`services.serviceDuMembre`).
+    const [duJour, utilisateurs, fiches] = await Promise.all([
       ctx.db.query("comptesRendus").withIndex("by_date", (q) => q.eq("date", jour)).collect(),
       ctx.db.query("users").collect(),
+      ctx.db.query("employes").collect(),
     ]);
     const dejaDeposes = new Set(duJour.map((c) => String(c.auteurId)));
+    const serviceDeFiche = new Map(fiches.map((f) => [String(f._id), f.serviceId ? String(f.serviceId) : null]));
 
-    const cibles = membresARappelerCr(
+    const aEmettre = rappelsCrAEmettre(
+      now,
       utilisateurs.map((u) => ({
         id: String(u._id),
         role: u.role as Role,
         actif: u.isActive,
         enAttente: Boolean(u.enAttente),
+        poste: u.poste ?? null,
+        membreId: String(u._id),
+        serviceId: u.serviceId ? String(u.serviceId) : (u.employeId ? serviceDeFiche.get(String(u.employeId)) ?? null : null),
       })),
       dejaDeposes,
+      reglage,
+      a.forcerPassage,
     );
 
     let rappeles = 0;
-    for (const id of cibles) {
+    for (const { id, passage, fermeture } of aEmettre) {
       const membreId = id as Id<"users">;
       const cle = cleRappel("cr", jour, passage, id);
       if (!(await siPasDejaEmis(ctx, cle, membreId))) continue;
@@ -88,11 +95,11 @@ export const comptesRendus = internalMutation({
         dateJour: jour,
         objet: { table: "comptesRendus", id: `${jour}_${id}` },
         lien: "/comptes-rendus",
-        rendu: { libelle: jour, extrait: heureFermeture },
+        rendu: { libelle: jour, extrait: `${String(fermeture).padStart(2, "0")}h00` },
       });
       rappeles++;
     }
-    return { passage, jour, rappeles };
+    return { jour, aEmettre: aEmettre.length, rappeles };
   },
 });
 
