@@ -730,8 +730,77 @@ par l'appelant serait contournable ; la donnée, non.
 
 ### Ce que le propriétaire a annoncé et pas encore donné
 
-**Des mises à jour RH.** Annoncées le 07/12, aucune instruction reçue depuis. C'est le prochain
-sujet à lui demander.
+**Des mises à jour RH.** Annoncées le 07/12 — **reçues et en cours depuis le 08/12**, voir § 7 octies.
+
+---
+
+## 7 octies. 📌 REPRISE — état au 09/12/2026, à lire en premier
+
+Tout ce qui suit est **en production** sauf mention contraire. Le § 7 septies reste vrai pour le reste.
+
+### Livré les 08 et 09/12 (mises à jour RH, recette de la RH, incidents)
+
+| Sujet | Ce qui a changé | Où |
+|---|---|---|
+| **Attestation de présence** | deux versions, affilié / non affilié CNPS ; numéro CNPS obligatoire dans la première | `lib/actes.ts` |
+| **Référence des actes** | champ pré-rempli et modifiable ; doublon refusé ; **série par FORMAT** (les 7 actes DRH partagent un compteur) ; format sans année = série continue | `actes.ts` |
+| **4 modèles d'actes** | collaboration (médecin), congés DIPE ×2, pause hors DIPE — « ATTESTATION DE CONGES » 2024 non repris, par arbitrage | `lib/actes.ts` |
+| **Choix du type d'acte** | champ de recherche (`ChampAutocomplete`) au lieu du `Select` Radix | `Actes.tsx` |
+| **Barème de production** | ⚠️ il ne portait **aucune** correction R2 (transport détaxé, AT/MP plafonné…) alors que la recette oui : nouvelle version au **01/12/2026** | `bareme.ts` |
+| **Primes** | **prorata** des primes de présence (drapeau `proratisable` du catalogue, qui ne servait pas) et **report** d'un mois sur l'autre, côté serveur | `lib/paie.ts`, `lib/reportPrimes.ts` |
+| **Mutuelle** | sur le **salaire de base du mois** (option « B » de la RH), et **masquée sur le bulletin** — retenue quand même | `lib/paie.ts` (`mutuelleSurSalaireBase`, `ligneVisibleSurBulletin`) |
+| **Colonne Absences** | retirée du récap, sauf mois qui en porte encore un montant | `recap/*` |
+| **Aperçu du récap** | il recalculait avec un barème amputé (R2 perdues, SESAME/SOFINA avec retenues) : projection unique `baremeDepuisDocument` | `lib/paie.ts`, `recap/commun.tsx` |
+| **Brouillons** | récap salaires (deux modes), primes médecins, caisse, interventions, commandes — `localStorage`, 72 h | `lib/brouillonRecap.ts`, `lib/brouillonFormulaire.ts` |
+| **Fenêtres de dépôt** | une règle vise un **membre, poste, service ou rôle** ; nombre de membres touchés affiché ; liste déroulante plus coupée | `lib/fenetre.ts`, `Parametres.tsx` |
+| **Rappels de compte rendu** | suivent la fenêtre **de chaque membre**, plus la générale | `lib/rappels.rappelsCrAEmettre` |
+| **Pièces jointes des comptes rendus** | photos, PDF, Word, Excel ; 5 × 10 Mo ; taille contrôlée sur le stockage réel | `lib/piecesJointes.ts` |
+| **Incident OVONO CLEMENCE** | l'application disparaissait après connexion : le compteur de tickets de la coquille **refusait** au lieu de rendre 0 ; coquille désormais sous `ErrorBoundary` | `tickets.enAttente`, `App.tsx` |
+
+### Migrations lancées en production (toutes idempotentes, à ne pas relancer)
+
+`actes:mettreAJourModelesPresence` · `actes:ajouterModelesDu0812` ·
+`bareme:ouvrirVersionCorrectionsR2` · `bareme:activerReglesPrimes` ·
+`bareme:activerMutuelleSurSalaireBase` — les trois dernières avec `{"effectiveFrom":"2026-12-01"}`.
+
+**État du barème de production** : version 2016 inchangée (novembre et avant se rejouent comme
+payés), version **01/12/2026** = taux de 2016 + R2 + prorata + report + mutuelle sur base.
+
+### Pièges payés ces deux jours
+
+1. **La configuration vit en BASE et diverge en silence** : modèles d'actes, barème. Une règle
+   validée en recette n'arrive pas en production avec le code. **Toujours comparer la base des deux.**
+2. **Un compteur affiché à tous ne doit jamais refuser** : une requête de la coquille qui lève fait
+   disparaître toute l'application, pour ce seul membre, sur tous ses appareils.
+3. **`git add` d'un dossier n'ajoute pas les nouveaux fichiers d'un AUTRE dossier** : la suite
+   `brouillonFormulaire` a manqué un jour au dépôt, et la CI échouait. Ajouter les fichiers nommément.
+4. **Ne jamais afficher un fichier de secrets, même « masqué »** : un `sed` arrêté au premier `-` a
+   laissé passer 12 caractères de la clé du hub (jugé sans grand risque par le propriétaire).
+5. **`convex run --identity '{"subject":"<userId>|<sessionId>",…}'`** rejoue une requête sous
+   l'identité d'un membre, en lecture : c'est ce qui a reproduit l'incident OVONO sans son mot de passe.
+
+### WhatsApp
+
+Les **8 modèles sont approuvés**. Le premier envoi réel (09/12) a échoué en **`133010`** : le
+numéro expéditeur attend la validation de son **changement de nom** par l'administrateur du hub.
+À la levée : `POST /messages/` avec `coworking_document_partage`, puis ouvrir `whatsappNotifsActive`.
+
+### Multi-société : NON prête pour la paie d'une nouvelle société (audit du 09/12)
+
+Prêt : création (Paramètres → Sociétés), identité juridique, modules, accès, cloisonnement des
+données de gestion. **Bloquant pour la paie** :
+
+1. bulletins, DIPE, courrier de paie et actes prennent l'identité de l'employeur dans
+   `parametresEntreprise` (l'entreprise unique), **jamais dans l'entité** ;
+2. les déclarants **SESAME / SOFINA / SGC** sont figés (`lib/societes.SOCIETES`, 11 fichiers) : une
+   société qui déclare sous son propre numéro CNPS n'a pas de case ;
+3. la passe écran par écran avec de la donnée dans deux entités n'a toujours pas été faite.
+
+Question posée au propriétaire, sans réponse au 09/12 : ses employés sont-ils déclarés sous le
+numéro CNPS de la nouvelle société elle-même ? C'est ce qui dimensionne le chantier.
+
+Aucun des 82 membres n'est relié à sa fiche employé ni à un service (`users.employeId`,
+`users.serviceId`) : les règles par service ne touchent personne tant que ce rattachement n'est pas fait.
 
 ---
 
