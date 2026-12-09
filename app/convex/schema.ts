@@ -835,6 +835,14 @@ export default defineSchema({
         })
       )
     ),
+    // Pièces jointes (09/12/2026) : photos, PDF, Word, Excel — 5 × 10 Mo au plus (lib/piecesJointes).
+    piecesJointes: v.optional(v.array(v.object({
+      fichierId: v.id("_storage"),
+      nom: v.string(),
+      taille: v.number(),
+      typeMime: v.optional(v.string()),
+      ajouteLe: v.string(),
+    }))),
   })
     .index("by_date", ["date"])
     .index("by_auteur", ["auteurId"])

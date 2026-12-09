@@ -1,3 +1,4 @@
+import { ChoixPiecesJointes, ListePiecesJointes, envoyerPiecesJointes, type PieceJointeVue } from "@/components/app/pieces-jointes";
 import { useEffect, useState, useMemo, Fragment } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
@@ -84,6 +85,11 @@ export function ComptesRendus() {
   const modifierCompteRendu = useMutation(api.comptesRendus.modifier);
   const changerStatut = useMutation(api.comptesRendus.changerStatut);
   const ajouterCommentaire = useMutation(api.comptesRendus.ajouterCommentaire);
+  // Pièces jointes (09/12/2026) : envoyées APRÈS le dépôt ou la correction du texte.
+  const genererUrlPiece = useMutation(api.comptesRendus.genererUploadUrlPiece);
+  const ajouterPiece = useMutation(api.comptesRendus.ajouterPieceJointe);
+  const retirerPiece = useMutation(api.comptesRendus.retirerPieceJointe);
+  const [fichiers, setFichiers] = useState<File[]>([]);
 
   const [contenu, setContenu] = useState("");
   const [date, setDate] = useState("");
@@ -194,6 +200,7 @@ export function ComptesRendus() {
       setContenu("");
       setDate(espace?.fenetre.aujourdHui ?? "");
     }
+    setFichiers([]);
     setFormOuvert(true);
   };
 
@@ -204,6 +211,7 @@ export function ComptesRendus() {
     setEditionId(String(c._id));
     setDate(c.date);
     setContenu(c.contenu);
+    setFichiers([]);
     setFormOuvert(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -212,6 +220,27 @@ export function ComptesRendus() {
   const insererModele = (titre: string) => {
     const amorce = `\n\n### ${titre} :\n- `;
     setContenu((prev) => (prev.trim() ? prev + amorce : `### ${titre} :\n- `));
+  };
+
+  // Les pièces déjà portées par le compte rendu en cours de correction (retirables jusqu'à validation).
+  const piecesEdition: PieceJointeVue[] = editionId
+    ? ([...(espace?.aujourdHui ?? []), ...(espace?.historique ?? [])] as any[]).find((c) => String(c._id) === editionId)?.piecesJointes ?? []
+    : [];
+  const joindre = async (compteRenduId: string) => {
+    if (!fichiers.length) return;
+    const { jointes, erreurs } = await envoyerPiecesJointes(fichiers, compteRenduId, () => genererUrlPiece({}), ajouterPiece as any);
+    setFichiers([]);
+    if (jointes) toast.success(`${jointes} pièce${jointes > 1 ? "s" : ""} jointe${jointes > 1 ? "s" : ""}`);
+    if (erreurs.length) toast.error("Pièces jointes non ajoutées", { description: erreurs.join(" · ") });
+  };
+  const retirerPieceEdition = async (fichierId: string) => {
+    if (!editionId) return;
+    try {
+      await retirerPiece({ compteRenduId: editionId as any, fichierId: fichierId as any });
+      toast.success("Pièce jointe retirée");
+    } catch (err) {
+      toast.error("Pièce non retirée", { description: messageErreur(err) });
+    }
   };
 
   const onSoumettre = async (e: React.FormEvent) => {
@@ -233,6 +262,7 @@ export function ComptesRendus() {
       // Correction d'un compte rendu précis : ni l'heure de dépôt ni le point de présence ne bougent.
       if (editionId) {
         const r = await modifierCompteRendu({ compteRenduId: editionId as any, contenu: contenu.trim() });
+        await joindre(String(r.id));
         toast.success(`Compte rendu du ${fmtDateCourte(r.date)} corrigé`, {
           description: `Dépôt de ${r.heure} conservé${r.points ? " · point de présence conservé" : ""}.`,
         });
@@ -243,6 +273,7 @@ export function ComptesRendus() {
         return;
       }
       const r = await soumettre({ entiteId: entiteIdTyped, date: date || undefined, contenu: contenu.trim() });
+      await joindre(String(r.id));
       if (r.ajout && r.nbDuJour > 1) {
         // Dépôt supplémentaire : le droit « plusieurs par jour » ajoute, il ne remplace pas.
         toast.success(`Compte rendu ajouté au ${fmtDateCourte(r.date)}`, {
@@ -723,6 +754,12 @@ export function ComptesRendus() {
                 </div>
               </div>
 
+              {/* Pièces jointes (09/12/2026) : envoyées à l'enregistrement du compte rendu. */}
+              <div className="space-y-1.5">
+                <ListePiecesJointes pieces={piecesEdition} onRetirer={(id) => void retirerPieceEdition(id)} />
+                <ChoixPiecesJointes fichiers={fichiers} setFichiers={setFichiers} dejaJointes={piecesEdition.length} disabled={enEnvoi} />
+              </div>
+
               {/* Barre d'action de soumission */}
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-filet">
                 <Button
@@ -925,6 +962,7 @@ export function ComptesRendus() {
                   >
                     {c.contenu}
                   </div>
+                  <ListePiecesJointes pieces={c.piecesJointes} />
 
                   {/* Fil d'échanges / remarques */}
                   {(c.commentaires ?? []).length > 0 && (
@@ -1286,6 +1324,7 @@ export function ComptesRendus() {
                                 <div className="text-xs text-encre font-sans whitespace-pre-line leading-relaxed bg-papier/60 p-3 rounded-lg border border-filet">
                                   {c.contenu}
                                 </div>
+                                <ListePiecesJointes pieces={c.piecesJointes} />
 
                                 {/* Remarques déjà enregistrées */}
                                 {(c.commentaires ?? []).length > 0 && (
@@ -1390,6 +1429,7 @@ export function ComptesRendus() {
                       <div className="text-xs text-encre font-sans whitespace-pre-line leading-relaxed">
                         {c.contenu}
                       </div>
+                      <ListePiecesJointes pieces={c.piecesJointes} />
 
                       {/* Remarques déjà enregistrées */}
                       {(c.commentaires ?? []).length > 0 && (
@@ -1471,6 +1511,7 @@ export function ComptesRendus() {
                   <div className="whitespace-pre-wrap rounded-xl border border-filet bg-papier/70 p-3.5 text-xs font-sans leading-relaxed text-encre">
                     {apercu.contenu}
                   </div>
+                  <ListePiecesJointes pieces={(apercu as any).piecesJointes} />
                 </div>
 
                 {/* Fil d'échanges & remarques */}

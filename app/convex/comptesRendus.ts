@@ -7,6 +7,8 @@ import { lireReglages } from "./parametres";
 import { NIVEAU, Role } from "./rbac";
 import { notifier } from "./notifications";
 import { serviceDuMembre } from "./services";
+import { refusPieceJointe } from "./lib/piecesJointes";
+import type { QueryCtx } from "./_generated/server";
 
 const STATUT = v.union(v.literal("brouillon"), v.literal("en_relecture"), v.literal("valide"));
 // Droit « plusieurs comptes rendus pour une même journée » (matrice des droits, rbac.MODULES).
@@ -31,6 +33,15 @@ async function membreFenetre(ctx: Parameters<typeof serviceDuMembre>[0], m: { _i
     niveau: NIVEAU[m.role as Role] ?? 0, poste: m.poste, role: m.role,
     membreId: String(m._id), serviceId: (await serviceDuMembre(ctx, m)) ?? undefined,
   };
+}
+
+/** Les pièces jointes d'un compte rendu, avec leur adresse de lecture. */
+async function piecesAvecUrl(ctx: QueryCtx, c: { piecesJointes?: { fichierId: Id<"_storage">; nom: string; taille: number; typeMime?: string }[] }) {
+  const out = [];
+  for (const p of c.piecesJointes ?? []) {
+    out.push({ fichierId: p.fichierId, nom: p.nom, taille: p.taille, typeMime: p.typeMime ?? null, url: await ctx.storage.getUrl(p.fichierId) });
+  }
+  return out;
 }
 
 // Comptes rendus d'un membre pour une journée, dans l'ordre des dépôts : c'est cet ordre qui décide
@@ -85,9 +96,9 @@ export const monEspace = query({
     return {
       fenetre: fen, score, dispenseFenetre: dispense, superviseur: droits["/comptes-rendus"].faire,
       plusieursParJour: droits[DROIT_PLUSIEURS]?.faire ?? false,
-      aujourdHui: duJour.map((c) => ({ ...c, heure: heure(c.soumisA), horsFenetre: dispense ? false : c.horsFenetre, commentaires: c.commentaires ?? [] })),
+      aujourdHui: await Promise.all(duJour.map(async (c) => ({ ...c, heure: heure(c.soumisA), horsFenetre: dispense ? false : c.horsFenetre, commentaires: c.commentaires ?? [], piecesJointes: await piecesAvecUrl(ctx, c) }))),
       pointsDuJour: duJour.reduce((t, c) => t + c.points, 0),
-      historique: miens.slice(0, 30).map((c) => ({ _id: c._id, date: c.date, heure: heure(c.soumisA), horsFenetre: dispense ? false : c.horsFenetre, points: c.points, statut: c.statut, contenu: c.contenu, commentaires: c.commentaires ?? [] })),
+      historique: await Promise.all(miens.slice(0, 30).map(async (c) => ({ _id: c._id, date: c.date, heure: heure(c.soumisA), horsFenetre: dispense ? false : c.horsFenetre, points: c.points, statut: c.statut, contenu: c.contenu, commentaires: c.commentaires ?? [], piecesJointes: await piecesAvecUrl(ctx, c) }))),
     };
   },
 });
@@ -129,7 +140,7 @@ export const soumettre = mutation({
     // L'invariant de la journée l'emporte sur le point calculé à l'instant du dépôt.
     const { pointsJour, nbDuJour } = await recalculerPointsDuJour(ctx, user._id, jour);
     const points = (await ctx.db.get(id))?.points ?? 0;
-    return { date: jour, horsFenetre, points, pointsJour, nbDuJour, ajout: !existant, heure: heure(doc.soumisA), dispenseFenetre: dispense };
+    return { id, date: jour, horsFenetre, points, pointsJour, nbDuJour, ajout: !existant, heure: heure(doc.soumisA), dispenseFenetre: dispense };
   },
 });
 
@@ -150,7 +161,7 @@ export const modifier = mutation({
     // dès qu'il est corrigé — sinon la correction resterait invisible pour lui.
     const statut = c.statut === "brouillon" ? ("en_relecture" as const) : c.statut;
     await ctx.db.patch(compteRenduId, { contenu: contenu.trim(), statut });
-    return { date: c.date, heure: heure(c.soumisA), points: c.points };
+    return { id: compteRenduId, date: c.date, heure: heure(c.soumisA), points: c.points };
   },
 });
 
@@ -204,7 +215,7 @@ export const vueSuperviseur = query({
       // un membre précis — chaque ligne et chaque contenu ci-dessous porte SA PROPRE dispense.
       date: jour, fenetre: etatFenetre(reglage.defaut), membres: membres.length, soumis, taux: membres.length ? Math.round((soumis / membres.length) * 100) : 0,
       lignes: lignes.sort((a, b) => Number(b.soumis) - Number(a.soumis) || a.nom.localeCompare(b.nom)),
-      contenus: duJour.map((c) => {
+      contenus: await Promise.all(duJour.map(async (c) => {
         const m = membres.find((mem) => mem._id === c.auteurId);
         // La dispense de l'auteur, calculée une fois par membre dans la boucle des lignes.
         const dispense = dispenses.get(String(c.auteurId)) ?? false;
@@ -218,8 +229,9 @@ export const vueSuperviseur = query({
           statut: c.statut,
           contenu: c.contenu,
           commentaires: c.commentaires ?? [],
+          piecesJointes: await piecesAvecUrl(ctx, c),
         };
-      }),
+      })),
     };
   },
 });
@@ -300,5 +312,62 @@ export const ajouterCommentaire = mutation({
       rendu: { acteurNom: auteur, extrait: texte.trim().slice(0, 120) },
     });
     return nouveau;
+  },
+});
+
+// --- Pièces jointes (09/12/2026) ----------------------------------------------------------------
+// Mêmes règles que le texte : l'AUTEUR seul ajoute ou retire, jusqu'à la validation. Le fichier est
+// d'abord envoyé au stockage (adresse ci-dessous), puis rattaché ; les règles de lib/piecesJointes
+// s'appliquent à la taille et au type RÉELLEMENT stockés, et un fichier refusé est supprimé.
+
+export const genererUploadUrlPiece = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await requireDroit(ctx, "/comptes-rendus");
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
+async function compteRenduModifiable(ctx: MutationCtx, compteRenduId: Id<"comptesRendus">) {
+  const user = await requireDroit(ctx, "/comptes-rendus");
+  const c = await ctx.db.get(compteRenduId);
+  if (!c) throw new Error("Compte rendu introuvable.");
+  if (String(c.auteurId) !== String(user._id)) throw new Error("Seul l'auteur du compte rendu peut en gérer les pièces jointes.");
+  if (c.statut === "valide") throw new Error("Ce compte rendu a été validé : ses pièces jointes ne sont plus modifiables.");
+  return c;
+}
+
+export const ajouterPieceJointe = mutation({
+  args: { compteRenduId: v.id("comptesRendus"), fichierId: v.id("_storage"), nom: v.string() },
+  handler: async (ctx, { compteRenduId, fichierId, nom }) => {
+    let c;
+    try {
+      c = await compteRenduModifiable(ctx, compteRenduId);
+    } catch (e) {
+      await ctx.storage.delete(fichierId);
+      throw e;
+    }
+    // La taille et le type viennent du STOCKAGE, pas de l'écran.
+    const meta = await ctx.db.system.get(fichierId);
+    if (!meta) throw new Error("Fichier introuvable dans le stockage.");
+    const refus = refusPieceJointe({ nom, taille: meta.size }, (c.piecesJointes ?? []).length);
+    if (refus) {
+      await ctx.storage.delete(fichierId);
+      throw new Error(refus);
+    }
+    const piece = { fichierId, nom: nom.trim(), taille: meta.size, typeMime: meta.contentType ?? undefined, ajouteLe: new Date().toISOString() };
+    await ctx.db.patch(compteRenduId, { piecesJointes: [...(c.piecesJointes ?? []), piece] });
+    return { nom: piece.nom, taille: piece.taille };
+  },
+});
+
+export const retirerPieceJointe = mutation({
+  args: { compteRenduId: v.id("comptesRendus"), fichierId: v.id("_storage") },
+  handler: async (ctx, { compteRenduId, fichierId }) => {
+    const c = await compteRenduModifiable(ctx, compteRenduId);
+    const reste = (c.piecesJointes ?? []).filter((p) => p.fichierId !== fichierId);
+    if (reste.length === (c.piecesJointes ?? []).length) throw new Error("Cette pièce n'est pas jointe à ce compte rendu.");
+    await ctx.db.patch(compteRenduId, { piecesJointes: reste });
+    await ctx.storage.delete(fichierId);
   },
 });
