@@ -2,6 +2,7 @@ import { query, mutation, type MutationCtx } from "./_generated/server";
 import { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { requireDroit, requireEntiteSiFournie, droitsDuMembre } from "./lib/authz";
+import { atteintEntite } from "./lib/perimetre";
 import { dateDouala, estDansFenetre, finFenetre, prochaineOuverture, pointsPour, pointsDuJour, heureDouala, evaluerFenetre, type Fenetre } from "./lib/fenetre";
 import { lireReglages } from "./parametres";
 import { NIVEAU, Role } from "./rbac";
@@ -46,8 +47,16 @@ async function piecesAvecUrl(ctx: QueryCtx, c: { piecesJointes?: { fichierId: Id
 
 // Comptes rendus d'un membre pour une journée, dans l'ordre des dépôts : c'est cet ordre qui décide
 // lequel porte le point de présence (voir lib/fenetre.pointsDuJour).
-async function comptesRendusDuJour(ctx: MutationCtx, auteurId: Id<"users">, jour: string) {
-  const l = await ctx.db.query("comptesRendus").withIndex("by_auteur_date", (q) => q.eq("auteurId", auteurId).eq("date", jour)).collect();
+async function comptesRendusDuJour(ctx: MutationCtx, auteurId: Id<"users">, jour: string, entiteId?: Id<"entites">) {
+  const l = entiteId
+    ? await ctx.db
+        .query("comptesRendus")
+        .withIndex("by_entite_auteur_date", (q) => q.eq("entiteId", entiteId).eq("auteurId", auteurId).eq("date", jour))
+        .collect()
+    : await ctx.db
+        .query("comptesRendus")
+        .withIndex("by_auteur_date", (q) => q.eq("auteurId", auteurId).eq("date", jour))
+        .collect();
   return l.sort((a, b) => a.soumisA.localeCompare(b.soumisA));
 }
 
@@ -55,8 +64,8 @@ async function comptesRendusDuJour(ctx: MutationCtx, auteurId: Id<"users">, jour
 // 1 dès qu'un dépôt est dans le créneau. Recalculé après chaque écriture plutôt que figé au dépôt :
 // un second dépôt hors créneau ne fait pas perdre le point déjà acquis, et un dépôt dans le créneau
 // après un retard le fait gagner.
-async function recalculerPointsDuJour(ctx: MutationCtx, auteurId: Id<"users">, jour: string) {
-  const duJour = await comptesRendusDuJour(ctx, auteurId, jour);
+async function recalculerPointsDuJour(ctx: MutationCtx, auteurId: Id<"users">, jour: string, entiteId?: Id<"entites">) {
+  const duJour = await comptesRendusDuJour(ctx, auteurId, jour, entiteId);
   const points = pointsDuJour(duJour.map((c) => c.horsFenetre));
   for (let i = 0; i < duJour.length; i++) {
     if (duJour[i].points !== points[i]) await ctx.db.patch(duJour[i]._id, { points: points[i] });
@@ -86,7 +95,11 @@ export const monEspace = query({
     // reste lisible quand une même journée en compte plusieurs.
     const miens = (
       entiteId
-        ? (await ctx.db.query("comptesRendus").withIndex("by_entite_date", (q) => q.eq("entiteId", entiteId)).collect()).filter((c) => String(c.auteurId) === String(user._id))
+        ? await ctx.db
+            .query("comptesRendus")
+            .withIndex("by_entite_auteur_date", (q) => q.eq("entiteId", entiteId).eq("auteurId", user._id))
+            .order("desc")
+            .collect()
         : await ctx.db.query("comptesRendus").withIndex("by_auteur", (q) => q.eq("auteurId", user._id)).collect()
     ).sort((a, b) => b.date.localeCompare(a.date) || b.soumisA.localeCompare(a.soumisA));
     const score = miens.reduce((t, c) => t + c.points, 0);
@@ -114,6 +127,7 @@ export const soumettre = mutation({
   handler: async (ctx, { entiteId, date, contenu }) => {
     const user = await requireDroit(ctx, "/comptes-rendus");
     await requireEntiteSiFournie(ctx, entiteId);
+    const entiteEffective = entiteId ?? user.entitePrincipaleId;
     const plusieurs = (await droitsDuMembre(ctx, user))[DROIT_PLUSIEURS]?.faire ?? false;
     const now = new Date();
     const jour = date ?? dateDouala(now);
@@ -121,7 +135,7 @@ export const soumettre = mutation({
     if (jour > dateDouala(now)) throw new Error("Impossible de soumettre un compte rendu pour une date future.");
     if (!contenu.trim()) throw new Error("Le contenu est vide.");
 
-    const duJour = await comptesRendusDuJour(ctx, user._id, jour);
+    const duJour = await comptesRendusDuJour(ctx, user._id, jour, entiteEffective);
     // Sans le droit, on remplace le dernier compte rendu de la journée. (Il peut en exister plusieurs
     // si le droit a été retiré depuis : on remplace alors le plus récent plutôt que d'échouer.)
     const existant = plusieurs ? null : duJour[duJour.length - 1] ?? null;
@@ -135,10 +149,10 @@ export const soumettre = mutation({
     const doc = { contenu: contenu.trim(), soumisA: now.toISOString(), horsFenetre, points: pointsPour(horsFenetre), statut: "en_relecture" as const };
     let id: Id<"comptesRendus">;
     if (existant) { await ctx.db.patch(existant._id, doc); id = existant._id; }
-    else id = await ctx.db.insert("comptesRendus", { entiteId, auteurId: user._id, date: jour, ...doc });
+    else id = await ctx.db.insert("comptesRendus", { entiteId: entiteEffective, auteurId: user._id, date: jour, ...doc });
 
     // L'invariant de la journée l'emporte sur le point calculé à l'instant du dépôt.
-    const { pointsJour, nbDuJour } = await recalculerPointsDuJour(ctx, user._id, jour);
+    const { pointsJour, nbDuJour } = await recalculerPointsDuJour(ctx, user._id, jour, entiteEffective);
     const points = (await ctx.db.get(id))?.points ?? 0;
     return { id, date: jour, horsFenetre, points, pointsJour, nbDuJour, ajout: !existant, heure: heure(doc.soumisA), dispenseFenetre: dispense };
   },
@@ -174,15 +188,46 @@ export const vueSuperviseur = query({
     const jour = date ?? dateDouala();
     const now = new Date();
     const reglage = await reglageFenetreDe(ctx);
-    const membres = (await ctx.db.query("users").collect()).filter((u) => u.isActive);
+    const allActifs = (await ctx.db.query("users").collect()).filter((u) => u.isActive);
+    let membres = allActifs;
+    if (entiteId) {
+      const [entites, acces] = await Promise.all([
+        ctx.db.query("entites").collect(),
+        ctx.db.query("accesEntites").withIndex("by_entite", (q) => q.eq("entiteId", entiteId)).collect(),
+      ]);
+      const entitesBrutes = entites.map((e) => ({ entiteId: String(e._id), nom: e.nom, actif: e.actif, ordre: e.ordre }));
+      const accesParMembre = new Map<string, typeof acces>();
+      for (const a of acces) {
+        const k = String(a.membreId);
+        accesParMembre.set(k, [...(accesParMembre.get(k) ?? []), a]);
+      }
+      membres = allActifs.filter((u) =>
+        atteintEntite(
+          { role: u.role as Role, entitePrincipaleId: u.entitePrincipaleId ? String(u.entitePrincipaleId) : undefined },
+          (accesParMembre.get(String(u._id)) ?? []).map((a) => ({
+            entiteId: String(a.entiteId), role: a.role, droitsPerso: a.droitsPerso, actif: a.actif,
+          })),
+          entitesBrutes,
+          String(entiteId),
+        ),
+      );
+    }
+    // Une seule lecture des comptes rendus de l'entité pour calculer tous les scores + le jour,
+    // au lieu d'une requête `by_auteur` par membre actif (~82 lectures répétées à chaque rendu).
+    const tousLesCr = entiteId
+      ? await ctx.db.query("comptesRendus").withIndex("by_entite_date", (q) => q.eq("entiteId", entiteId)).collect()
+      : await ctx.db.query("comptesRendus").collect();
+    const scoreParAuteur = new Map<string, number>();
+    for (const crItem of tousLesCr) {
+      const k = String(crItem.auteurId);
+      scoreParAuteur.set(k, (scoreParAuteur.get(k) ?? 0) + crItem.points);
+    }
     // Décision du 22/10/2026 : un membre peut avoir plusieurs comptes rendus pour la journée. On les
     // regroupe par auteur dans l'ordre des dépôts ; aucun nombre attendu n'est suivi — `soumis` reste
     // « a déposé au moins un compte rendu ».
-    const duJour = (
-      entiteId
-        ? await ctx.db.query("comptesRendus").withIndex("by_entite_date", (q) => q.eq("entiteId", entiteId).eq("date", jour)).collect()
-        : await ctx.db.query("comptesRendus").withIndex("by_date", (q) => q.eq("date", jour)).collect()
-    ).sort((a, b) => a.soumisA.localeCompare(b.soumisA));
+    const duJour = tousLesCr
+      .filter((c) => c.date === jour)
+      .sort((a, b) => a.soumisA.localeCompare(b.soumisA));
     const parAuteur = new Map<string, typeof duJour>();
     for (const c of duJour) parAuteur.set(String(c.auteurId), [...(parAuteur.get(String(c.auteurId)) ?? []), c]);
     const lignes = [];
@@ -191,7 +236,6 @@ export const vueSuperviseur = query({
       const siens = parAuteur.get(String(m._id)) ?? [];
       // La ligne porte le DERNIER dépôt (heure, statut, actions) ; le panneau déplié montre les autres.
       const c = siens[siens.length - 1] ?? null;
-      const tous = await ctx.db.query("comptesRendus").withIndex("by_auteur", (q) => q.eq("auteurId", m._id)).collect();
       // Chaque membre a SON poste : on évalue sa dispense avec SES réglages, jamais ceux du membre
       // qui consulte cette vue — sinon un surlignage réutilisant le poste du superviseur fausserait
       // tous les scores de l'équipe.
@@ -199,7 +243,7 @@ export const vueSuperviseur = query({
       dispenses.set(String(m._id), dispense);
       lignes.push({
         membreId: m._id, nom: m.nom ?? m.email, email: m.email, role: m.role,
-        score: tous.reduce((t, x) => t + x.points, 0),
+        score: scoreParAuteur.get(String(m._id)) ?? 0,
         soumis: siens.length > 0, nbDepots: siens.length, heure: c ? heure(c.soumisA) : null,
         // Journée « hors créneau » seulement si AUCUN de ses dépôts n'est tombé dans le créneau :
         // c'est la même règle que le point de présence.

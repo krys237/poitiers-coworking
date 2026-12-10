@@ -1,7 +1,7 @@
-import { query, mutation, internalQuery, internalMutation } from "./_generated/server";
+import { query, mutation, internalQuery, internalMutation, type MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
-import { Id } from "./_generated/dataModel";
-import { getCurrentUser, requireLevel, PENDING_PREFIX, DEV_BYPASS, requireDroit, droitsDuMembre } from "./lib/authz";
+import { Doc, Id } from "./_generated/dataModel";
+import { getCurrentUser, requireLevel, requireEntite, PENDING_PREFIX, DEV_BYPASS, requireDroit, droitsDuMembre } from "./lib/authz";
 import { journaliser } from "./lib/journal";
 import { LIBELLE, NIVEAU, Role, peutAttribuer, peutModifierMembre, MODULE_PAR_CLE, estVerrouille, normaliser, type Action } from "./rbac";
 import { normaliserTelephone, erreurTelephone } from "./lib/telephone";
@@ -91,18 +91,39 @@ async function verifierDernierDg(ctx: Parameters<typeof requireLevel>[0], cible:
   if (autres.length === 0) throw new Error("Impossible : ce membre est le dernier Directeur Général actif.");
 }
 
+/** Résout la société principale d'un nouveau membre : demandée (vérifiée) → celle de l'auteur → 1ère entité active. */
+async function resoudreEntitePrincipale(
+  ctx: MutationCtx,
+  auteur: Doc<"users">,
+  demandee?: Id<"entites">,
+): Promise<Id<"entites"> | undefined> {
+  if (demandee) {
+    const ent = await ctx.db.get(demandee);
+    if (!ent) throw new Error("Société principale introuvable.");
+    await requireEntite(ctx, demandee);
+    return demandee;
+  }
+  if (auteur.entitePrincipaleId) return auteur.entitePrincipaleId;
+  const premiere = await ctx.db
+    .query("entites")
+    .withIndex("by_actif_ordre", (q) => q.eq("actif", true))
+    .first();
+  return premiere?._id;
+}
+
 export const modifier = mutation({
   args: {
     userId: v.id("users"), role: v.optional(ROLE), poste: v.optional(v.string()), departement: v.optional(v.string()),
     societe: v.optional(SOCIETE), codeAcces: v.optional(v.string()), nom: v.optional(v.string()), isActive: v.optional(v.boolean()),
     phone: v.optional(v.string()),
+    entitePrincipaleId: v.optional(v.id("entites")),
     // Fiche employé liée (« Mes bulletins ») ; null = retirer le lien.
     employeId: v.optional(v.union(v.id("employes"), v.null())),
     // Service du membre, pour router son compte rendu ; null = retirer le rattachement et
     // retomber sur celui de sa fiche employé s'il en a une (services.serviceDuMembre).
     serviceId: v.optional(v.union(v.id("services"), v.null())),
   },
-  handler: async (ctx, { userId, employeId, serviceId, ...patch }) => {
+  handler: async (ctx, { userId, employeId, serviceId, entitePrincipaleId, ...patch }) => {
     const me = await requireDroit(ctx, "/membres", "faire");
     const cible = await ctx.db.get(userId);
     if (!cible) throw new Error("Membre introuvable.");
@@ -114,6 +135,13 @@ export const modifier = mutation({
     await verifierDernierDg(ctx, cible, patch);
     const propre = Object.fromEntries(Object.entries(patch).filter(([, val]) => val !== undefined));
     await ctx.db.patch(userId, propre);
+    if (entitePrincipaleId !== undefined && String(entitePrincipaleId) !== String(cible.entitePrincipaleId ?? "")) {
+      await requireLevel(ctx, 7);
+      const ent = await ctx.db.get(entitePrincipaleId);
+      if (!ent) throw new Error("Société principale introuvable.");
+      await ctx.db.patch(userId, { entitePrincipaleId });
+      await journaliser(ctx, { auteurId: me._id, auteurNom: me.nom ?? me.email, action: "membre_modification", cible: cible.nom ?? cible.email, detail: `société principale : ${ent.nom}` });
+    }
     if (serviceId !== undefined && String(serviceId ?? "") !== String(cible.serviceId ?? "")) {
       if (serviceId && !(await ctx.db.get(serviceId))) throw new Error("Service introuvable.");
       await ctx.db.patch(userId, { serviceId: serviceId ?? undefined });
@@ -148,7 +176,7 @@ export const modifier = mutation({
 // une adresse technique dérivée du numéro indexe le compte. (L'ancien jeton "pending:<email>" ne sert
 // plus qu'aux lignes créées avant cette date — auth.ts les rattache toujours.)
 export const creer = mutation({
-  args: { email: v.optional(v.string()), nom: v.optional(v.string()), role: ROLE, poste: v.optional(v.string()), departement: v.optional(v.string()), societe: v.optional(SOCIETE), codeAcces: v.optional(v.string()), phone: v.optional(v.string()), employeId: v.optional(v.id("employes")) },
+  args: { email: v.optional(v.string()), nom: v.optional(v.string()), role: ROLE, poste: v.optional(v.string()), departement: v.optional(v.string()), societe: v.optional(SOCIETE), codeAcces: v.optional(v.string()), phone: v.optional(v.string()), employeId: v.optional(v.id("employes")), entitePrincipaleId: v.optional(v.id("entites")) },
   handler: async (ctx, a): Promise<{ id: Id<"users">; email: string }> => {
     const me = await requireDroit(ctx, "/membres", "faire");
     if (!peutAttribuer(me.role as Role, a.role as Role)) throw new Error(`Accès refusé : vous ne pouvez pas attribuer le rôle ${LIBELLE[a.role as Role]}.`);
@@ -158,7 +186,8 @@ export const creer = mutation({
     const email = saisi || emailTechnique(phone!);
     if (saisi && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(saisi)) throw new Error("Adresse e-mail invalide.");
     if (await ctx.db.query("users").withIndex("email", (q) => q.eq("email", email)).first()) throw new Error(saisi ? "Un membre existe déjà avec cet e-mail." : "Un membre existe déjà avec ce numéro.");
-    const id = await ctx.db.insert("users", { email, nom: a.nom?.trim() || undefined, role: a.role, poste: a.poste || undefined, departement: a.departement || undefined, societe: a.societe, codeAcces: a.codeAcces || undefined, phone, employeId: a.employeId, isActive: true, doitChangerMotDePasse: true });
+    const entitePrincipaleId = await resoudreEntitePrincipale(ctx, me, a.entitePrincipaleId);
+    const id = await ctx.db.insert("users", { email, nom: a.nom?.trim() || undefined, role: a.role, poste: a.poste || undefined, departement: a.departement || undefined, societe: a.societe, codeAcces: a.codeAcces || undefined, phone, employeId: a.employeId, entitePrincipaleId, isActive: true, doitChangerMotDePasse: true });
     await journaliser(ctx, { auteurId: me._id, auteurNom: me.nom ?? me.email, action: "membre_creation", cible: a.nom?.trim() || email, detail: `${LIBELLE[a.role as Role]} · mot de passe provisoire${saisi ? "" : " · identifiant : téléphone"}` });
     return { id, email };
   },
@@ -186,7 +215,7 @@ export const pourCompteEmploye = internalQuery({
     const deja = (await ctx.db.query("users").collect()).find((u) => String(u.employeId) === String(employeId));
     if (deja) throw new Error(`${e.nom} a déjà un compte (${deja.nom ?? deja.email}).`);
     if (!e.whatsapp && !e.email) throw new Error("Renseignez d'abord un numéro WhatsApp ou un e-mail sur la fiche : c'est l'identifiant de connexion.");
-    return { nom: e.nom, email: e.email?.trim() || undefined, phone: e.whatsapp, societe: e.societe, poste: e.fonction };
+    return { nom: e.nom, email: e.email?.trim() || undefined, phone: e.whatsapp, societe: e.societe, poste: e.fonction, entitePrincipaleId: e.entiteId };
   },
 });
 
