@@ -3,8 +3,8 @@
 import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { type Id } from "./_generated/dataModel";
-import { v } from "convex/values";
-import { getCurrentUser, requireUnDesDroits } from "./lib/authz";
+import { v, ConvexError } from "convex/values";
+import { getCurrentUser, requireEntiteSiFournie, requireUnDesDroits } from "./lib/authz";
 import { lireReglages } from "./parametres";
 import {
   TYPE_PAR_CLE,
@@ -18,7 +18,14 @@ import {
   type MembreAdressable,
 } from "./lib/notifications";
 import { serviceDeLObjet, chefsDuService } from "./lib/servicesNotifs";
-import { droitsEffectifs, type Role } from "./rbac";
+import {
+  atteintEntite,
+  droitsDansEntite as droitsDansEntitePerimetre,
+  type AccesEntite,
+  type EntiteBrute,
+} from "./lib/perimetre";
+import { droitsDansEntite as droitsDansEntiteModules } from "./lib/modulesEntite";
+import { droitsEffectifs, type Droits, type Role } from "./rbac";
 
 const OBJET_V = v.object({
   table: v.string(),
@@ -112,9 +119,72 @@ export const emettre = internalMutation({
       }
 
       // Lectures UNIQUES (jamais de requête dans une boucle).
-      const parametres = await ctx.db.query("parametresEntreprise").first();
+      const [parametres, utilisateurs] = await Promise.all([
+        ctx.db.query("parametresEntreprise").first(),
+        ctx.db.query("users").collect(),
+      ]);
       const surcharges = parametres?.droitsRoles ?? [];
-      const utilisateurs = await ctx.db.query("users").collect();
+
+      let membres: MembreAdressable[] = [];
+      if (a.entiteId) {
+        const [entites, accesRows] = await Promise.all([
+          ctx.db.query("entites").collect(),
+          ctx.db.query("accesEntites").collect(),
+        ]);
+        const entiteCible = entites.find((e) => String(e._id) === String(a.entiteId));
+        if (!entiteCible || !entiteCible.actif) return;
+
+        const entitesBrutes: EntiteBrute[] = entites.map((e) => ({
+          entiteId: String(e._id),
+          nom: e.nom,
+          actif: e.actif,
+          ordre: e.ordre,
+        }));
+        const accesParMembre = new Map<string, AccesEntite[]>();
+        for (const acc of accesRows) {
+          const cle = String(acc.membreId);
+          const list = accesParMembre.get(cle) ?? [];
+          list.push({
+            entiteId: String(acc.entiteId),
+            role: acc.role,
+            droitsPerso: acc.droitsPerso,
+            actif: acc.actif,
+          });
+          accesParMembre.set(cle, list);
+        }
+
+        for (const u of utilisateurs) {
+          const acces = accesParMembre.get(String(u._id)) ?? [];
+          const membrePerim = {
+            role: u.role as Role,
+            entitePrincipaleId: u.entitePrincipaleId ? String(u.entitePrincipaleId) : undefined,
+          };
+          if (!atteintEntite(membrePerim, acces, entitesBrutes, String(a.entiteId))) continue;
+          const droitsPerim = droitsDansEntitePerimetre(
+            membrePerim,
+            acces,
+            entitesBrutes,
+            String(a.entiteId),
+            surcharges,
+            u.droitsPerso ?? [],
+          );
+          if (!droitsPerim) continue;
+          const droits = droitsDansEntiteModules(droitsPerim, entiteCible.modulesActifs) as Droits;
+          membres.push({
+            id: String(u._id),
+            actif: u.isActive,
+            enAttente: Boolean(u.enAttente),
+            droits,
+          });
+        }
+      } else {
+        membres = utilisateurs.map((u) => ({
+          id: String(u._id),
+          actif: u.isActive,
+          enAttente: Boolean(u.enAttente),
+          droits: droitsEffectifs(u.role as Role, surcharges, u.droitsPerso ?? []),
+        }));
+      }
 
       // Lot S6 / correctif C1.3 : résolution des chefs du service en une seule lecture de `services`.
       let serviceChefsIds: string[] = [];
@@ -132,13 +202,6 @@ export const emettre = internalMutation({
         );
         serviceChefsIds = chefsDuService(service);
       }
-
-      const membres: MembreAdressable[] = utilisateurs.map((u) => ({
-        id: String(u._id),
-        actif: u.isActive,
-        enAttente: Boolean(u.enAttente),
-        droits: droitsEffectifs(u.role as Role, surcharges, u.droitsPerso ?? []),
-      }));
 
       const cibles = destinataires(
         type,
@@ -183,6 +246,7 @@ export const emettre = internalMutation({
       // Déclenchement asynchrone des canaux sortants (S3 WhatsApp / S4 Push).
       if (type.canaux?.length && creees.length) {
         await ctx.scheduler.runAfter(0, internal.envois.preparer, {
+          entiteId: a.entiteId,
           type: type.cle,
           titre,
           corps,
@@ -206,18 +270,27 @@ const LIMITE_NON_LUES = 100;
  * les plus récentes d'abord, bornées à 100 (`99+` si tronqué).
  */
 export const nonLues = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { entiteId: v.optional(v.id("entites")) },
+  handler: async (ctx, { entiteId }) => {
     const user = await getCurrentUser(ctx);
     if (!user || !user.isActive || user.enAttente) {
       return { lignes: [], total: 0, tronque: false, importanceDominante: null as Importance | null };
     }
+    await requireEntiteSiFournie(ctx, entiteId);
 
-    const rows = await ctx.db
-      .query("notifications")
-      .withIndex("by_destinataire_lu", (q) => q.eq("destinataireId", user._id).eq("lu", false))
-      .order("desc")
-      .take(LIMITE_NON_LUES + 1);
+    const rows = entiteId
+      ? await ctx.db
+          .query("notifications")
+          .withIndex("by_entite_destinataire_lu", (q) =>
+            q.eq("entiteId", entiteId).eq("destinataireId", user._id).eq("lu", false),
+          )
+          .order("desc")
+          .take(LIMITE_NON_LUES + 1)
+      : await ctx.db
+          .query("notifications")
+          .withIndex("by_destinataire_lu", (q) => q.eq("destinataireId", user._id).eq("lu", false))
+          .order("desc")
+          .take(LIMITE_NON_LUES + 1);
 
     const filtrees = filtrerNonLuesParPreferences(rows, user.notifsSilencieuses ?? []);
     const tronque = filtrees.length > LIMITE_NON_LUES;
@@ -237,23 +310,35 @@ export const nonLues = query({
  */
 export const historique = query({
   args: {
+    entiteId: v.optional(v.id("entites")),
     limite: v.optional(v.number()),
     avant: v.optional(v.string()),
   },
-  handler: async (ctx, { limite, avant }) => {
+  handler: async (ctx, { entiteId, limite, avant }) => {
     const user = await getCurrentUser(ctx);
     if (!user || !user.isActive || user.enAttente) {
       return { lignes: [], suivant: null, silencieuses: [] as string[] };
     }
+    await requireEntiteSiFournie(ctx, entiteId);
 
     const max = Math.min(Math.max(Math.floor(limite ?? 30), 1), 100);
-    const rows = await ctx.db
-      .query("notifications")
-      .withIndex("by_destinataire_date", (q) =>
-        avant ? q.eq("destinataireId", user._id).lt("creeLe", avant) : q.eq("destinataireId", user._id),
-      )
-      .order("desc")
-      .take(max + 1);
+    const rows = entiteId
+      ? await ctx.db
+          .query("notifications")
+          .withIndex("by_entite_destinataire_creeLe", (q) =>
+            avant
+              ? q.eq("entiteId", entiteId).eq("destinataireId", user._id).lt("creeLe", avant)
+              : q.eq("entiteId", entiteId).eq("destinataireId", user._id),
+          )
+          .order("desc")
+          .take(max + 1)
+      : await ctx.db
+          .query("notifications")
+          .withIndex("by_destinataire_date", (q) =>
+            avant ? q.eq("destinataireId", user._id).lt("creeLe", avant) : q.eq("destinataireId", user._id),
+          )
+          .order("desc")
+          .take(max + 1);
 
     const aSuite = rows.length > max;
     const lignes = aSuite ? rows.slice(0, max) : rows;
@@ -277,11 +362,11 @@ export const reglerPreferences = mutation({
   args: { silencieux: v.array(v.string()) },
   handler: async (ctx, { silencieux }) => {
     const user = await getCurrentUser(ctx);
-    if (!user || !user.isActive || user.enAttente) throw new Error("Non authentifié.");
+    if (!user || !user.isActive || user.enAttente) throw new ConvexError("Non authentifié.");
 
     const verif = validerPreferencesSilencieuses(silencieux);
     if (!verif.ok) {
-      throw new Error(`Type(s) de notification inconnu(s) : ${verif.inconnues.join(", ")}.`);
+      throw new ConvexError(`Type(s) de notification inconnu(s) : ${verif.inconnues.join(", ")}.`);
     }
 
     await ctx.db.patch(user._id, {
@@ -296,11 +381,11 @@ export const marquerLue = mutation({
   args: { notificationId: v.id("notifications") },
   handler: async (ctx, { notificationId }) => {
     const user = await getCurrentUser(ctx);
-    if (!user || !user.isActive || user.enAttente) throw new Error("Non authentifié.");
+    if (!user || !user.isActive || user.enAttente) throw new ConvexError("Non authentifié.");
 
     const notif = await ctx.db.get(notificationId);
     if (!notif || String(notif.destinataireId) !== String(user._id)) {
-      throw new Error("Accès refusé : cette notification ne vous appartient pas.");
+      throw new ConvexError("Accès refusé : cette notification ne vous appartient pas.");
     }
     if (notif.lu) return;
 
@@ -310,15 +395,23 @@ export const marquerLue = mutation({
 
 /** Marque les non-lues du membre courant par lots de 100 maximum et renvoie le nombre traité. */
 export const marquerToutesLues = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { entiteId: v.optional(v.id("entites")) },
+  handler: async (ctx, { entiteId }) => {
     const user = await getCurrentUser(ctx);
-    if (!user || !user.isActive || user.enAttente) throw new Error("Non authentifié.");
+    if (!user || !user.isActive || user.enAttente) throw new ConvexError("Non authentifié.");
+    await requireEntiteSiFournie(ctx, entiteId);
 
-    const nonLuesBatch = await ctx.db
-      .query("notifications")
-      .withIndex("by_destinataire_lu", (q) => q.eq("destinataireId", user._id).eq("lu", false))
-      .take(100);
+    const nonLuesBatch = entiteId
+      ? await ctx.db
+          .query("notifications")
+          .withIndex("by_entite_destinataire_lu", (q) =>
+            q.eq("entiteId", entiteId).eq("destinataireId", user._id).eq("lu", false),
+          )
+          .take(100)
+      : await ctx.db
+          .query("notifications")
+          .withIndex("by_destinataire_lu", (q) => q.eq("destinataireId", user._id).eq("lu", false))
+          .take(100);
 
     const luLe = new Date().toISOString();
     for (const n of nonLuesBatch) {

@@ -12,7 +12,7 @@
 // janvier sans dépendre de la Direction. Toute modification est journalisée.
 
 import { query, mutation, type MutationCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { requireDroit } from "./lib/authz";
 import { journaliser } from "./lib/journal";
 import { feriesParDefaut, FERIES_A_SAISIR } from "./lib/joursFeriesCameroun";
@@ -131,9 +131,9 @@ export const decreter = mutation({
   },
   handler: async (ctx, { date, libelle, motif, chome, entiteId }) => {
     const user = await requireDroit(ctx, "/paie/planning", "faire");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Date attendue au format AAAA-MM-JJ.");
-    if (!libelle.trim()) throw new Error("Libellé du jour férié requis.");
-    if (!motif.trim()) throw new Error("Motif requis : ce jour décale les congés déjà posés.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new ConvexError("Date attendue au format AAAA-MM-JJ.");
+    if (!libelle.trim()) throw new ConvexError("Libellé du jour férié requis.");
+    if (!motif.trim()) throw new ConvexError("Motif requis : ce jour décale les congés déjà posés.");
     const annee = +date.slice(0, 4);
     const chomeEffectif = chome ?? true;
 
@@ -239,7 +239,7 @@ export const enregistrer = mutation({
   },
   handler: async (ctx, { date, libelle, chome, origine }) => {
     const user = await requireDroit(ctx, "/paie/planning", "faire");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Date attendue au format AAAA-MM-JJ.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new ConvexError("Date attendue au format AAAA-MM-JJ.");
     const annee = +date.slice(0, 4);
     const existant = await ctx.db
       .query("joursFeries")
@@ -267,7 +267,7 @@ export const supprimer = mutation({
   handler: async (ctx, { id, entiteId }) => {
     const user = await requireDroit(ctx, "/paie/planning", "faire");
     const f = await ctx.db.get(id);
-    if (!f) throw new Error("Jour férié introuvable.");
+    if (!f) throw new ConvexError("Jour férié introuvable.");
     await ctx.db.delete(id);
 
     // Retirer un férié RACCOURCIT les congés qu'il avait prolongés : le décalage joue dans les

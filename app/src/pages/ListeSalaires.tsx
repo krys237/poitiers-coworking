@@ -17,6 +17,7 @@ import { FileCheck2Icon, SearchIcon, UsersIcon } from "lucide-react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useEntite } from "@/app/EntiteActive";
+import { identiteAffichageEntite } from "@/lib/identiteEntite";
 import { libellePeriode, num, periodeCourante } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageEnTete } from "@/components/app/en-tete";
@@ -41,10 +42,11 @@ const N = ({ v }: { v: number }) => (v ? <>{num(v)}</> : <span className="text-e
 
 export function ListeSalaires() {
   const [periode, setPeriode] = React.useState(periodeCourante());
-  const { entiteId } = useEntite();
+  const { entiteId, entite } = useEntite();
   const entiteIdTyped = entiteId as Id<"entites"> | undefined;
   const paie = useQuery(api.payroll.bulletinsDuMois, entiteIdTyped ? { entiteId: entiteIdTyped, periode } : "skip");
-  const entreprise = useQuery(api.parametres.get);
+  const entrepriseParam = useQuery(api.parametres.get);
+  const entreprise = React.useMemo(() => identiteAffichageEntite(entite, entrepriseParam), [entite, entrepriseParam]);
   const generer = useMutation(api.payroll.genererEtCloturer);
   const [societe, setSociete] = React.useState<Societe | "toutes">("toutes");
   const [recherche, setRecherche] = React.useState("");
@@ -65,7 +67,7 @@ export function ListeSalaires() {
   const totalSociete = (rows: any[], s: string) => rows.filter((b) => b.societe === s).reduce((t, b) => t + b.net, 0);
   const totalPrimes = (rows: any[]) => rows.reduce((t, b) => t + primesDe(b), 0);
   const totalNet = (rows: any[]) => rows.reduce((t, b) => t + b.net, 0);
-  const nomEntreprise = entreprise?.nom ?? "POITIERS COWORKING";
+  const nomEntreprise = entreprise.nom || "Société";
   const filtre = societe !== "toutes" || q;
   // Mois de l'intervalle ayant au moins une ligne (après filtres société/recherche) : utile pour
   // savoir si l'export a quelque chose à imprimer, et quoi afficher par mois.

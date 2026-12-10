@@ -1,6 +1,7 @@
 import { query, internalQuery, internalMutation } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
+import { identiteEntite } from "./lib/tenant";
 import { bulletinsPourPeriode } from "./lib/calculBulletins";
 
 // Mois clôturés : agrégats, état des envois et des PDF archivés.
@@ -58,23 +59,38 @@ export const bulletinsDuMois = query({
 
 // Données nécessaires à la génération des PDF d'un mois clôturé (appelé par l'action Node).
 export const snapshotsPourPdf = internalQuery({
-  args: { periode: v.string() },
-  handler: async (ctx, { periode }) => {
+  args: { entiteId: v.optional(v.id("entites")), periode: v.string() },
+  handler: async (ctx, { entiteId, periode }) => {
     // Pas de contrôle de niveau ici : l'action publique `paiePdf.archiverPdfs` l'exige (niv. 4), et la
     // variante planifiée à la clôture tourne sans identité. Interne = injoignable depuis le client.
-    const cloture = await ctx.db.query("cloturesPaie").withIndex("by_periode", (q) => q.eq("periode", periode)).unique();
-    if (!cloture) throw new Error(`Le mois ${periode} n'est pas clôturé : rien à archiver.`);
-    const entreprise = await ctx.db.query("parametresEntreprise").first();
-    const ent = {
-      nom: entreprise?.nom ?? "", adresse: entreprise?.adresse, couleurEntete: entreprise?.couleurEntete, filigrane: entreprise?.filigrane,
-      niu: entreprise?.niu, numeroCnps: entreprise?.numeroCnps, responsableRH: entreprise?.responsableRH,
-    };
+    const cloture = entiteId
+      ? await ctx.db
+          .query("cloturesPaie")
+          .withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteId).eq("periode", periode))
+          .first()
+      : await ctx.db
+          .query("cloturesPaie")
+          .withIndex("by_periode", (q) => q.eq("periode", periode))
+          .first();
+    if (!cloture) throw new ConvexError(`Le mois ${periode} n'est pas clôturé : rien à archiver.`);
+    const entiteScope = entiteId ?? cloture.entiteId;
+    const ent = await identiteEntite(ctx, entiteScope);
     // La forme unifiée (snapshots figés + identité + période + validation) : la même que l'écran et le courrier.
-    const r = await bulletinsPourPeriode(ctx, periode);
-    const figes = await ctx.db.query("bulletins").withIndex("by_periode", (q) => q.eq("periode", periode)).collect();
+    const r = await bulletinsPourPeriode(ctx, periode, entiteScope);
+    const figes = entiteScope
+      ? await ctx.db
+          .query("bulletins")
+          .withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteScope).eq("periode", periode))
+          .collect()
+      : await ctx.db
+          .query("bulletins")
+          .withIndex("by_periode", (q) => q.eq("periode", periode))
+          .collect();
     const out = [];
     for (const f of figes) {
-      const b = r.bulletins.find((x) => String(x.employeId) === String(f.employeId));
+      const b =
+        r.bulletins.find((x) => String(x.employeId) === String(f.employeId) && x.societe === f.societe) ??
+        r.bulletins.find((x) => String(x.employeId) === String(f.employeId));
       if (!b) continue;
       out.push({ bulletinId: f._id, pdfId: f.pdfId ?? null, entreprise: ent, bulletin: b });
     }
@@ -90,9 +106,17 @@ export const enregistrerPdf = internalMutation({
 // Retire les PDF archivés d'un mois (fichiers supprimés du stockage, bulletins remis « à générer »).
 // Outil d'administration (CLI) : `npx convex run archives:retirerPdfs '{"periode":"2026-07"}'`.
 export const retirerPdfs = internalMutation({
-  args: { periode: v.string() },
-  handler: async (ctx, { periode }) => {
-    const bulletins = await ctx.db.query("bulletins").withIndex("by_periode", (q) => q.eq("periode", periode)).collect();
+  args: { entiteId: v.optional(v.id("entites")), periode: v.string() },
+  handler: async (ctx, { entiteId, periode }) => {
+    const bulletins = entiteId
+      ? await ctx.db
+          .query("bulletins")
+          .withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteId).eq("periode", periode))
+          .collect()
+      : await ctx.db
+          .query("bulletins")
+          .withIndex("by_periode", (q) => q.eq("periode", periode))
+          .collect();
     let retires = 0;
     for (const b of bulletins) {
       if (!b.pdfId) continue;

@@ -111,7 +111,7 @@ export const phase2 = action({
       res.cree ? r.journees++ : r.ignores++;
     }
     const userId = await ctx.runQuery(internal.seed.userDev, {});
-    if (!userId) throw new Error("Initialisez d'abord les données de base (membre dev).");
+    if (!userId) throw new ConvexError("Initialisez d'abord les données de base (membre dev).");
     for (const d of DOCUMENTS_DEMO) {
       const fichierId = await ctx.storage.store(new Blob([d.contenu], { type: d.typeMime }));
       const res: { cree: boolean } = await ctx.runMutation(internal.documents.deposerInterne, {
@@ -135,7 +135,7 @@ export const userDev = internalQuery({
 export { phase3, etatDemo } from "./seedPhase3";
 export { phase4, etatDemo4 } from "./seedPhase4";
 
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { createAccount, modifyAccountCredentials, retrieveAccount } from "@convex-dev/auth/server";
 
 // Équivalent de requireLevelOuAmorcage pour un contexte d'action (pas de ctx.db) :

@@ -1,6 +1,7 @@
 import { query, internalQuery, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import { requireDroit, requireEntiteSiFournie, requireUnDesDroits } from "./lib/authz";
+import { identiteEntite } from "./lib/tenant";
 import { lireReglages } from "./parametres";
 import { bulletinsPourPeriode } from "./lib/calculBulletins";
 import { MODELE_DEFAUT, rendreLettre, htmlEmail, libellePeriode } from "./lib/courrier";
@@ -34,8 +35,8 @@ export const apercu = query({
   handler: async (ctx, { entiteId, periode }) => {
     await requireDroit(ctx, "/paie/courrier");
     await requireEntiteSiFournie(ctx, entiteId);
-    const entreprise = await ctx.db.query("parametresEntreprise").first();
-    const modele = entreprise?.modeleCourrier ?? MODELE_DEFAUT;
+    const entreprise = await identiteEntite(ctx, entiteId);
+    const modele = entreprise.modeleCourrier ?? MODELE_DEFAUT;
     const r = await bulletinsPourPeriode(ctx, periode, entiteId);
     const envois = entiteId
       ? await ctx.db.query("envois").withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteId).eq("periode", periode)).collect()
@@ -50,7 +51,7 @@ export const apercu = query({
     }
     const lignes = r.bulletins.map((b) => ({
       bulletin: b,
-      lettre: rendreLettre(modele, { nom: b.nom, periode, net: b.net, entreprise: entreprise?.nom ?? "" }),
+      lettre: rendreLettre(modele, { nom: b.nom, periode, net: b.net, entreprise: entreprise.nom ?? "" }),
       dernierEnvoi: dernier.get(b.cle) ?? dernier.get(String(b.employeId)) ?? null,
     }));
     return { cloture: r.cloture, erreur: r.erreur, modele, entreprise, lignes };
@@ -79,12 +80,20 @@ export const payloads = internalQuery({
   handler: async (ctx, { entiteId, periode, employeIds, cles, envoi }) => {
     await (envoi ? requireDroit(ctx, "/paie/courrier", "faire") : requireUnDesDroits(ctx, ["/paie/bulletins", "/paie/courrier"]));
     await requireEntiteSiFournie(ctx, entiteId);
-    const entreprise = await ctx.db.query("parametresEntreprise").first();
-    const modele = entreprise?.modeleCourrier ?? MODELE_DEFAUT;
+    const entreprise = await identiteEntite(ctx, entiteId);
+    const modele = entreprise.modeleCourrier ?? MODELE_DEFAUT;
     const r = await bulletinsPourPeriode(ctx, periode, entiteId);
     const filtre = employeIds ? new Set(employeIds.map(String)) : null;
     const filtreCles = cles ? new Set(cles) : null;
-    const ent = { nom: entreprise?.nom ?? "", adresse: entreprise?.adresse, couleurEntete: entreprise?.couleurEntete, filigrane: entreprise?.filigrane };
+    const ent = {
+      nom: entreprise.nom ?? "",
+      adresse: entreprise.adresse,
+      couleurEntete: entreprise.couleurEntete,
+      filigrane: entreprise.filigrane,
+      niu: entreprise.niu,
+      numeroCnps: entreprise.numeroCnps,
+      responsableRH: entreprise.responsableRH,
+    };
     return r.bulletins
       .filter((b) => (!filtre || filtre.has(String(b.employeId))) && (!filtreCles || filtreCles.has(b.cle)))
       .map((b) => {

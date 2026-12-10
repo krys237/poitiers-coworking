@@ -305,7 +305,8 @@ function Parcours({ statut, valideLe, validateur, dateDemande }: { statut: Statu
 }
 
 function DetailIntervention({ id, peutArbitrer, onFermer }: { id: string; peutArbitrer: boolean; onFermer: () => void }) {
-  const detail = useQuery(api.interventions.detail, { interventionId: id as any });
+  const { entiteId } = useEntite();
+  const detail = useQuery(api.interventions.detail, entiteId ? { entiteId: entiteId as Id<"entites">, interventionId: id as any } : "skip");
   const changerStatut = useMutation(api.interventions.changerStatut);
   const commenter = useMutation(api.interventions.commenter);
   const genererUploadUrl = useMutation(api.interventions.genererUploadUrl);

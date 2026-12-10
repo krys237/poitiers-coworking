@@ -10,7 +10,7 @@
 // modifie jamais le comportement de la paie le même jour.
 
 import { query, mutation, internalMutation } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser, requireLevel, requireDroit } from "./lib/authz";
 import { journaliser } from "./lib/journal";
@@ -65,18 +65,31 @@ export const mesEntites = query({
     // quotidien : désactiver une société et la voir rester sélectionnable n'a aucun sens, et le
     // propriétaire l'a constaté le 27/11. Les sociétés désactivées restent listées dans
     // `entites.liste`, l'écran Paramètres → Sociétés, qui est l'endroit où on les réactive.
-    return accessibles.filter((e) => parId.get(e.entiteId)?.actif).map((e) => {
-      const doc = parId.get(e.entiteId)!;
-      return {
-        entiteId: e.entiteId, nom: doc.nom, code: doc.code,
-        principale: String(me.entitePrincipaleId ?? "") === e.entiteId,
-        role: roleDansEntite(membreBrut(me), acces.map(accesBrut), entites.map(brute), e.entiteId) ?? me.role,
-        // Modules ouverts sur CETTE société — `undefined` = non configurée, donc tout
-        // (voir `lib/modulesEntite.ts`). Sert au contexte `EntiteActive` à croiser avec
-        // les droits côté écran (menu, garde de route) ; le serveur revérifie de toute façon.
-        modulesActifs: doc.modulesActifs,
-      };
-    });
+    return await Promise.all(
+      accessibles
+        .filter((e) => parId.get(e.entiteId)?.actif)
+        .map(async (e) => {
+          const doc = parId.get(e.entiteId)!;
+          return {
+            entiteId: e.entiteId,
+            nom: doc.nom,
+            code: doc.code,
+            principale: String(me.entitePrincipaleId ?? "") === e.entiteId,
+            role: roleDansEntite(membreBrut(me), acces.map(accesBrut), entites.map(brute), e.entiteId) ?? me.role,
+            modulesActifs: doc.modulesActifs,
+            raisonSociale: doc.raisonSociale,
+            adresse: doc.adresse,
+            telephone: doc.telephone,
+            niu: doc.niu,
+            numeroCnps: doc.numeroCnps,
+            registreCommerce: doc.registreCommerce,
+            dirigeant: doc.dirigeant,
+            emailExpediteur: doc.emailExpediteur,
+            logoId: doc.logoId,
+            logoUrl: doc.logoId ? await ctx.storage.getUrl(doc.logoId) : null,
+          };
+        }),
+    );
   },
 });
 
@@ -86,17 +99,21 @@ export const liste = query({
   handler: async (ctx) => {
     await requireLevel(ctx, NIVEAU_ADMIN_ENTITES);
     const rows = await ctx.db.query("entites").collect();
-    return rows
-      .sort((a, b) => a.ordre - b.ordre || a.nom.localeCompare(b.nom))
-      .map((e) => ({
-        entiteId: String(e._id), nom: e.nom, code: e.code, actif: e.actif, ordre: e.ordre,
-        raisonSociale: e.raisonSociale, adresse: e.adresse, telephone: e.telephone,
-        niu: e.niu, numeroCnps: e.numeroCnps, registreCommerce: e.registreCommerce,
-        dirigeant: e.dirigeant, emailExpediteur: e.emailExpediteur,
-        // `undefined` = non configurée (tous les modules, voir `lib/modulesEntite.ts`) ;
-        // c'est l'écran « Sociétés » qui doit distinguer ce cas de la liste vide.
-        modulesActifs: e.modulesActifs,
-      }));
+    return await Promise.all(
+      rows
+        .sort((a, b) => a.ordre - b.ordre || a.nom.localeCompare(b.nom))
+        .map(async (e) => ({
+          entiteId: String(e._id), nom: e.nom, code: e.code, actif: e.actif, ordre: e.ordre,
+          raisonSociale: e.raisonSociale, adresse: e.adresse, telephone: e.telephone,
+          niu: e.niu, numeroCnps: e.numeroCnps, registreCommerce: e.registreCommerce,
+          dirigeant: e.dirigeant, emailExpediteur: e.emailExpediteur,
+          logoId: e.logoId,
+          logoUrl: e.logoId ? await ctx.storage.getUrl(e.logoId) : null,
+          // `undefined` = non configurée (tous les modules, voir `lib/modulesEntite.ts`) ;
+          // c'est l'écran « Sociétés » qui doit distinguer ce cas de la liste vide.
+          modulesActifs: e.modulesActifs,
+        })),
+    );
   },
 });
 
@@ -114,10 +131,10 @@ export const creer = mutation({
     const me = await requireLevel(ctx, NIVEAU_ADMIN_ENTITES);
     const nom = a.nom.trim();
     const code = a.code.trim().toLowerCase();
-    if (!nom) throw new Error("Le nom de la société est requis.");
-    if (!CODE.test(code)) throw new Error("Code : minuscules, chiffres et tirets, de 2 à 31 caractères.");
+    if (!nom) throw new ConvexError("Le nom de la société est requis.");
+    if (!CODE.test(code)) throw new ConvexError("Code : minuscules, chiffres et tirets, de 2 à 31 caractères.");
     const existe = await ctx.db.query("entites").withIndex("by_code", (q) => q.eq("code", code)).unique();
-    if (existe) throw new Error(`Le code « ${code} » est déjà pris par « ${existe.nom} ».`);
+    if (existe) throw new ConvexError(`Le code « ${code} » est déjà pris par « ${existe.nom} ».`);
     const toutes = await ctx.db.query("entites").collect();
     const id = await ctx.db.insert("entites", {
       ...a, nom, code, actif: true,
@@ -137,6 +154,14 @@ export const creer = mutation({
   },
 });
 
+export const genererUploadUrlLogo = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await requireLevel(ctx, NIVEAU_ADMIN_ENTITES);
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
 export const modifier = mutation({
   args: {
     entiteId: v.id("entites"), nom: v.optional(v.string()), actif: v.optional(v.boolean()),
@@ -145,15 +170,22 @@ export const modifier = mutation({
     niu: v.optional(v.string()), numeroCnps: v.optional(v.string()),
     registreCommerce: v.optional(v.string()), dirigeant: v.optional(v.string()),
     emailExpediteur: v.optional(v.string()),
+    logoId: v.optional(v.union(v.id("_storage"), v.null())),
   },
-  handler: async (ctx, { entiteId, ...patch }) => {
+  handler: async (ctx, { entiteId, logoId, ...patch }) => {
     const me = await requireLevel(ctx, NIVEAU_ADMIN_ENTITES);
     const e = await ctx.db.get(entiteId);
-    if (!e) throw new Error("Société introuvable.");
-    if (patch.nom !== undefined && !patch.nom.trim()) throw new Error("Le nom de la société est requis.");
+    if (!e) throw new ConvexError("Société introuvable.");
+    if (patch.nom !== undefined && !patch.nom.trim()) throw new ConvexError("Le nom de la société est requis.");
     // Le `code` n'est PAS modifiable : il sert de clé stable dans les exports et les journaux.
     // Le changer rendrait illisible tout ce qui le cite déjà.
-    const propre = Object.fromEntries(Object.entries(patch).filter(([, x]) => x !== undefined));
+    const propre: Record<string, unknown> = Object.fromEntries(Object.entries(patch).filter(([, x]) => x !== undefined));
+    if (logoId !== undefined) {
+      if (e.logoId && String(e.logoId) !== String(logoId ?? "")) {
+        await ctx.storage.delete(e.logoId);
+      }
+      propre.logoId = logoId === null ? undefined : logoId;
+    }
     await ctx.db.patch(entiteId, propre);
     await journaliser(ctx, {
       auteurId: me._id, auteurNom: me.nom ?? me.email, action: "parametres_modification",
@@ -179,9 +211,9 @@ export const enregistrerModules = mutation({
   handler: async (ctx, { entiteId, modules }) => {
     const me = await requireLevel(ctx, NIVEAU_ADMIN_ENTITES);
     const e = await ctx.db.get(entiteId);
-    if (!e) throw new Error("Société introuvable.");
+    if (!e) throw new ConvexError("Société introuvable.");
     const inconnu = modules.find((m) => !CLES_MODULES_VALIDES.has(m));
-    if (inconnu) throw new Error(`Module inconnu : « ${inconnu} ».`);
+    if (inconnu) throw new ConvexError(`Module inconnu : « ${inconnu} ».`);
     // Les incompressibles ne peuvent pas être fermés, sinon la société devient une impasse :
     // plus aucun écran pour la configurer (voir `lib/modulesEntite.ts`).
     const normalises = normaliserModules(modules);
@@ -235,20 +267,20 @@ export const accorderAcces = mutation({
   handler: async (ctx, { membreId, entiteId, role }) => {
     const me = await requireLevel(ctx, NIVEAU_ADMIN_ENTITES);
     const membre = await ctx.db.get(membreId);
-    if (!membre) throw new Error("Membre introuvable.");
+    if (!membre) throw new ConvexError("Membre introuvable.");
     const entite = await ctx.db.get(entiteId);
-    if (!entite) throw new Error("Société introuvable.");
-    if (!entite.actif) throw new Error(`« ${entite.nom} » est désactivée : réactivez-la d'abord.`);
+    if (!entite) throw new ConvexError("Société introuvable.");
+    if (!entite.actif) throw new ConvexError(`« ${entite.nom} » est désactivée : réactivez-la d'abord.`);
     // Nul n'accorde un rôle au-dessus du sien — même règle que `users.modifier`.
     if (role !== undefined) {
-      if (NIVEAU[role as Role] === undefined) throw new Error("Rôle inconnu.");
+      if (NIVEAU[role as Role] === undefined) throw new ConvexError("Rôle inconnu.");
       if (!peutAccorderRole(me.role as Role, role as Role)) {
-        throw new Error("Vous ne pouvez pas accorder un rôle supérieur au vôtre.");
+        throw new ConvexError("Vous ne pouvez pas accorder un rôle supérieur au vôtre.");
       }
     }
     const deja = await ctx.db.query("accesEntites")
       .withIndex("by_membre_entite", (q) => q.eq("membreId", membreId).eq("entiteId", entiteId)).unique();
-    if (deja) throw new Error(`${membre.nom ?? "Ce membre"} a déjà un accès à « ${entite.nom} » : modifiez-le.`);
+    if (deja) throw new ConvexError(`${membre.nom ?? "Ce membre"} a déjà un accès à « ${entite.nom} » : modifiez-le.`);
     await ctx.db.insert("accesEntites", {
       membreId, entiteId, role, actif: true,
       accordePar: me._id, accordeLe: new Date().toISOString(),
@@ -280,11 +312,11 @@ export const modifierAcces = mutation({
   handler: async (ctx, { accesId, role, actif }) => {
     const me = await requireLevel(ctx, NIVEAU_ADMIN_ENTITES);
     const a = await ctx.db.get(accesId);
-    if (!a) throw new Error("Accès introuvable.");
+    if (!a) throw new ConvexError("Accès introuvable.");
     if (role !== undefined && role !== null) {
-      if (NIVEAU[role as Role] === undefined) throw new Error("Rôle inconnu.");
+      if (NIVEAU[role as Role] === undefined) throw new ConvexError("Rôle inconnu.");
       if (!peutAccorderRole(me.role as Role, role as Role)) {
-        throw new Error("Vous ne pouvez pas accorder un rôle supérieur au vôtre.");
+        throw new ConvexError("Vous ne pouvez pas accorder un rôle supérieur au vôtre.");
       }
     }
     const propre: Record<string, unknown> = {};
@@ -504,7 +536,7 @@ export const rattacherOrphelins = internalMutation({
       .query("entites")
       .withIndex("by_code", (q) => q.eq("code", code))
       .unique();
-    if (!cible) throw new Error(`Société introuvable : « ${code} ».`);
+    if (!cible) throw new ConvexError(`Société introuvable : « ${code} ».`);
 
     const max = Math.max(1, Math.min(limite ?? 200, 300));
 
@@ -527,7 +559,7 @@ export const rattacherOrphelins = internalMutation({
 
     const tableScope = TABLES_SCOPEES.find((t) => t === table);
     if (!tableScope) {
-      throw new Error(`Table non éligible au rattachement : « ${table} ».`);
+      throw new ConvexError(`Table non éligible au rattachement : « ${table} ».`);
     }
 
     let modifies = 0;

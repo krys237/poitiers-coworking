@@ -7,7 +7,9 @@
 import { ReactNode } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import { NIVEAU, Role, type Action } from "../../convex/rbac";
+import { useEntite } from "@/app/EntiteActive";
 
 /**
  * Le membre courant.
@@ -16,7 +18,8 @@ import { NIVEAU, Role, type Action } from "../../convex/rbac";
  * - sinon : le membre, avec `niveau`, `roleLibelle`, `enAttente` et `modeDev`.
  */
 export function useMe() {
-  return useQuery(api.users.me);
+  const { entiteId } = useEntite();
+  return useQuery(api.users.me, entiteId ? { entiteId: entiteId as Id<"entites"> } : {});
 }
 
 export type Membre = NonNullable<ReturnType<typeof useMe>>;

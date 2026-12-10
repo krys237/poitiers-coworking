@@ -5,7 +5,7 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useEntite } from "@/app/EntiteActive";
-import { usePeut } from "@/auth/useMe";
+import { useMe, usePeut } from "@/auth/useMe";
 import { parseCsvLignes, exportCsvLignes, totalCommande, normaliserCleProduit } from "../../convex/lib/commandes";
 import { fcfa, messageErreur } from "../lib/format";
 import { Button } from "@/components/ui/button";
@@ -198,7 +198,7 @@ function CelluleFournisseur({
 }
 
 function CommandesContenu() {
-  const me = useQuery(api.users.me);
+  const me = useMe();
   const [type, setType] = useState<TypeCommande>("medicale");
   const { entiteId } = useEntite();
   const entiteIdTyped = entiteId as Id<"entites"> | undefined;

@@ -17,6 +17,8 @@ import { useQuery } from "convex/react";
 import { useSearchParams } from "react-router-dom";
 import { DownloadIcon, ScrollTextIcon, SearchIcon } from "lucide-react";
 import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { useEntite } from "@/app/EntiteActive";
 import { ACTIONS_LIBELLES, FAMILLES, type FamilleJournal } from "../../convex/lib/journalFamilles";
 import { cn } from "@/lib/utils";
 import { PageEnTete } from "@/components/app/en-tete";
@@ -75,10 +77,15 @@ export function Journal() {
   const [ouvert, setOuvert] = React.useState<Evenement | null>(null);
   const lignesVisibles = useLignesVisibles("journal", 15);
 
+  const { entiteId } = useEntite();
+  const entiteIdTyped = entiteId as Id<"entites"> | undefined;
   const heures = FENETRES.find((f) => f.cle === fenetre)!.heures;
   // Figée par fenêtre : recalculer Date.now() à chaque rendu changerait les arguments de la requête en boucle.
   const depuis = React.useMemo(() => (heures ? new Date(Date.now() - heures * 3600_000).toISOString() : undefined), [heures]);
-  const rows = useQuery(api.journal.liste, { action: action === TOUS ? undefined : action, depuis, limite: 500 }) as Evenement[] | undefined;
+  const rows = useQuery(
+    api.journal.liste,
+    entiteIdTyped ? { entiteId: entiteIdTyped, action: action === TOUS ? undefined : action, depuis, limite: 500 } : "skip",
+  ) as Evenement[] | undefined;
 
   // Les actions proposées se limitent à la famille choisie ; changer de famille remet l'action à « toutes ».
   const actionsDeFamille = ACTIONS_LIBELLES.filter(([cle]) => famille === TOUS || familleDe(cle) === famille);

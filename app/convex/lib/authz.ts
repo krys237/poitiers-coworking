@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { QueryCtx, MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
@@ -34,16 +35,16 @@ export async function getCurrentUser(ctx: Ctx): Promise<Doc<"users"> | null> {
 // Messages distincts : l'interface doit pouvoir différencier « pas connecté », « en attente
 // de validation » et « désactivé » — trois situations qui appellent trois réponses différentes.
 function verifierCompte(user: Doc<"users"> | null) {
-  if (!user) throw new Error("Non authentifié.");
-  if (user.enAttente) throw new Error("Compte en attente d'autorisation : un Directeur Général doit valider votre accès.");
-  if (!user.isActive) throw new Error("Compte désactivé. Contactez le Directeur Général.");
+  if (!user) throw new ConvexError("Non authentifié.");
+  if (user.enAttente) throw new ConvexError("Compte en attente d'autorisation : un Directeur Général doit valider votre accès.");
+  if (!user.isActive) throw new ConvexError("Compte désactivé. Contactez le Directeur Général.");
   return user;
 }
 
 // Exige un niveau minimum ; lève une erreur sinon.
 export async function requireLevel(ctx: Ctx, min: number) {
   const user = verifierCompte(await getCurrentUser(ctx));
-  if (NIVEAU[user.role as Role] < min) throw new Error("Accès refusé : niveau insuffisant.");
+  if (NIVEAU[user.role as Role] < min) throw new ConvexError("Accès refusé : niveau insuffisant.");
   return user;
 }
 
@@ -67,7 +68,7 @@ export async function requireDroit(ctx: Ctx, module: string, action: Action = "v
 export async function requireUnDesDroits(ctx: Ctx, modules: string[], action: Action = "voir") {
   const user = verifierCompte(await getCurrentUser(ctx));
   const d = await droitsDuMembre(ctx, user);
-  if (!modules.some((m) => d[m]?.[action])) throw new Error(action === "voir" ? "Accès refusé : ce module ne vous est pas ouvert." : "Accès refusé : vous pouvez consulter ce module, pas y agir.");
+  if (!modules.some((m) => d[m]?.[action])) throw new ConvexError(action === "voir" ? "Accès refusé : ce module ne vous est pas ouvert." : "Accès refusé : vous pouvez consulter ce module, pas y agir.");
   return user;
 }
 
@@ -122,7 +123,7 @@ export async function requireEntite(ctx: Ctx, entiteId: Id<"entites">) {
   );
   if (!atteint) {
     const e = entites.find((x) => String(x._id) === String(entiteId));
-    throw new Error(`Accès refusé : vous n'avez pas accès à « ${e?.nom ?? "cette société"} ».`);
+    throw new ConvexError(`Accès refusé : vous n'avez pas accès à « ${e?.nom ?? "cette société"} ».`);
   }
   return user;
 }
@@ -138,4 +139,21 @@ export async function requireEntite(ctx: Ctx, entiteId: Id<"entites">) {
 export async function requireEntiteSiFournie(ctx: Ctx, entiteId: Id<"entites"> | undefined) {
   if (!entiteId) return null;
   return await requireEntite(ctx, entiteId);
+}
+
+export async function verifierAppartenanceEntite(
+  ctx: Ctx,
+  docEntiteId: Id<"entites"> | undefined,
+  entiteAttendue?: Id<"entites">,
+) {
+  if (entiteAttendue && docEntiteId && String(docEntiteId) !== String(entiteAttendue)) {
+    throw new ConvexError("Cet enregistrement appartient à une autre société.");
+  }
+  if (docEntiteId) {
+    return await requireEntite(ctx, docEntiteId);
+  }
+  if (entiteAttendue) {
+    return await requireEntite(ctx, entiteAttendue);
+  }
+  return null;
 }

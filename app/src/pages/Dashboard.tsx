@@ -1,8 +1,12 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useAction } from "convex/react";
 import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { useMe } from "@/auth/useMe";
+import { useEntite } from "@/app/EntiteActive";
+import { droitsDansEntite } from "../../convex/lib/modulesEntite";
 import { fcfa, libellePeriode, periodeCourante, messageErreur } from "../lib/format";
 import { GrilleTuiles, Tuile } from "@/components/app/tuile";
 import { Barres } from "@/components/app/barres";
@@ -28,26 +32,32 @@ import { MonEspace } from "./dashboard/MonEspace";
 
 export function Dashboard() {
   const periode = periodeCourante();
-  const me = useQuery(api.users.me);
+  const me = useMe();
+  const { entiteId, nom, modulesActifs, entites } = useEntite();
+  const entiteIdTyped = entiteId as Id<"entites"> | undefined;
   const niveau = me?.niveau ?? 0;
-  // Chaque tuile suit le droit VOIR du module d'où vient son chiffre (me.droits, rbac.MODULES).
-  const voit = (m: string) => !!me?.droits?.[m]?.voir;
+  // Intersection des droits du membre dans cette société et des modules ouverts sur la société.
+  const droits = useMemo(
+    () => droitsDansEntite(me?.droits ?? {}, modulesActifs),
+    [me?.droits, modulesActifs],
+  );
+  const voit = (m: string) => !!droits?.[m]?.voir;
 
-  const employes = useQuery(api.employes.liste, me && voit("/employes") ? {} : "skip");
-  const paie = useQuery(api.payroll.bulletinsDuMois, me && voit("/paie/bulletins") ? { periode } : "skip");
-  const fin = useQuery(api.financier.kpi, me ? {} : "skip");
-  const cr = useQuery(api.comptesRendus.monEspace, me && voit("/comptes-rendus") ? {} : "skip");
+  const employes = useQuery(api.employes.liste, entiteIdTyped && me && voit("/employes") ? { entiteId: entiteIdTyped } : "skip");
+  const paie = useQuery(api.payroll.bulletinsDuMois, entiteIdTyped && me && voit("/paie/bulletins") ? { entiteId: entiteIdTyped, periode } : "skip");
+  const fin = useQuery(api.financier.kpi, entiteIdTyped && me && voit("/financier") ? { entiteId: entiteIdTyped } : "skip");
+  const cr = useQuery(api.comptesRendus.monEspace, entiteIdTyped && me && voit("/comptes-rendus") ? { entiteId: entiteIdTyped } : "skip");
   // Un membre peut déposer plusieurs comptes rendus pour la même journée (droit « plusieurs par
   // jour ») : `aujourdHui` est une liste, et c est le dernier dépôt qui représente la journée.
   const crDuJour: { heure: string; horsFenetre: boolean }[] = cr?.aujourdHui ?? [];
   const dernierCrDuJour = crDuJour[crDuJour.length - 1] ?? null;
-  const st = useQuery(api.caisse.kpi, me && voit("/caisse") ? { periode } : "skip");
-  const pm = useQuery(api.primesMedecins.kpi, me && voit("/primes-medecins") ? { periode } : "skip");
-  const audit = useQuery(api.audit.resume, me && voit("/audit") ? { periode } : "skip");
+  const st = useQuery(api.caisse.kpi, entiteIdTyped && me && voit("/caisse") ? { entiteId: entiteIdTyped, periode } : "skip");
+  const pm = useQuery(api.primesMedecins.kpi, entiteIdTyped && me && voit("/primes-medecins") ? { entiteId: entiteIdTyped, periode } : "skip");
+  const audit = useQuery(api.audit.resume, entiteIdTyped && me && voit("/audit") ? { entiteId: entiteIdTyped, periode } : "skip");
 
-  // Démo / Seed
-  const demo = useQuery(api.seed.etatDemo, me ? {} : "skip");
-  const demo4 = useQuery(api.seed.etatDemo4, me ? {} : "skip");
+  // Démo / Seed (pertinent uniquement sur un déploiement mono-société vierge)
+  const demo = useQuery(api.seed.etatDemo, me && entites.length <= 1 ? {} : "skip");
+  const demo4 = useQuery(api.seed.etatDemo4, me && entites.length <= 1 ? {} : "skip");
   const seed = useMutation(api.seed.initialiser);
   const seedPhase2 = useAction(api.seed.phase2);
   const seedPhase3 = useMutation(api.seed.phase3);
@@ -91,16 +101,16 @@ export function Dashboard() {
   ];
   // Le tableau de bord se compose des modules du membre (décision du 28/09/2026) : sans aucun chiffre de
   // cockpit, la colonne de gauche disparaît et « À faire aujourd'hui » prend la largeur.
-  const aCockpit = voit("/caisse") || voit("/primes-medecins") || voit("/financier") || voit("/paie/bulletins");
-  const aFaire = voit("/comptes-rendus") || !!me?.droits?.["/financier"]?.faire;
+  const aCockpit = voit("/caisse") || voit("/primes-medecins") || (voit("/financier") && fin?.nonConfigure !== true) || voit("/paie/bulletins");
+  const aFaire = voit("/comptes-rendus") || (!!droits?.["/financier"]?.faire && fin?.nonConfigure !== true);
   // « Mon espace » (13/10/2026) : ce qui concerne le membre lui-même — comptes rendus, demandes, documents, bulletins.
   const aEspace = voit("/comptes-rendus") || voit("/interventions") || voit("/documents") || voit("/mes-bulletins");
   const aGauche = aCockpit || aEspace;
 
   return (
     <div className="space-y-6">
-      {/* 1. Bandeaux d'information et initialisation Démo (super administrateur, ou déploiement vierge) */}
-      {(me === null || (niveau >= 8 && employes && employes.length === 0)) && (
+      {/* 1. Bandeaux d'information et initialisation Démo (super administrateur, ou déploiement vierge mono-entité) */}
+      {(me === null || (entites.length <= 1 && niveau >= 8 && employes && employes.length === 0)) && (
         <Avis
           ton="attention"
           titre="Première utilisation"
@@ -120,7 +130,7 @@ export function Dashboard() {
         </Avis>
       )}
 
-      {me && niveau >= 8 && fin && !fin.derniere && (
+      {entites.length <= 1 && me && niveau >= 8 && fin && !fin.derniere && (
         <Avis
           ton="info"
           titre="Phase 2 Trésorerie"
@@ -144,7 +154,7 @@ export function Dashboard() {
         </Avis>
       )}
 
-      {me && niveau >= 8 && demo && !demo.phase3 && (
+      {entites.length <= 1 && me && niveau >= 8 && demo && !demo.phase3 && (
         <Avis
           ton="info"
           titre="Phase 3 Activité"
@@ -168,7 +178,7 @@ export function Dashboard() {
         </Avis>
       )}
 
-      {me && niveau >= 8 && demo4 && !demo4.phase4 && (
+      {entites.length <= 1 && me && niveau >= 8 && demo4 && !demo4.phase4 && (
         <Avis
           ton="info"
           titre="Phase 4 Contrôle"
@@ -241,7 +251,7 @@ export function Dashboard() {
             </div>
 
             <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white drop-shadow-xs">
-              {me?.nom ?? "Polyclinique de Poitiers"}
+              {me?.nom ?? nom ?? "Tableau de bord"}
             </h2>
 
             <p className="text-xs sm:text-sm text-sky-100/80 max-w-xl leading-relaxed">
@@ -249,7 +259,7 @@ export function Dashboard() {
               <span className="font-semibold text-white font-mono bg-white/10 px-2 py-0.5 rounded">
                 {libellePeriode(periode)}
               </span>{" "}
-              · Suivi opérationnel en temps réel de Poitiers Coworking.
+              · Suivi opérationnel en temps réel{nom ? ` — ${nom}` : ""}.
             </p>
           </div>
 
@@ -404,8 +414,8 @@ export function Dashboard() {
             />
           )}
 
-          {/* Tuile 2 : Solde Trésorerie F3 Poitiers */}
-          {voit("/financier") && (
+          {/* Tuile 2 : Solde Trésorerie F3 */}
+          {voit("/financier") && fin?.nonConfigure !== true && (
             <Tuile
               libelle="Solde Trésorerie F3"
               valeur={
@@ -511,7 +521,7 @@ export function Dashboard() {
             />
           </div>}
 
-          {aEspace && me && <MonEspace droits={me.droits ?? {}} periode={periode} cr={cr} />}
+          {aEspace && me && <MonEspace droits={droits} entiteId={entiteIdTyped} periode={periode} cr={cr} />}
         </div>}
 
         {/* Colonne Droite : Rail « À faire aujourd'hui » (4 colonnes sur 12, toute la largeur sans cockpit) */}
@@ -568,7 +578,7 @@ export function Dashboard() {
             )}
 
             {/* Action 2 : Recette Journalière */}
-            {!!me?.droits?.["/financier"]?.faire && (
+            {!!droits?.["/financier"]?.faire && fin?.nonConfigure !== true && (
               <div className="rounded-lg border border-filet bg-papier/60 p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-encre">

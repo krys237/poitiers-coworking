@@ -1,5 +1,5 @@
 import { query, mutation, internalQuery, QueryCtx, MutationCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { requireLevel, DEV_BYPASS, requireDroit } from "./lib/authz";
 import { journaliser } from "./lib/journal";
 import { reglagesDe, validerReglages, type Reglages } from "./lib/reglages";
@@ -64,7 +64,7 @@ export const enregistrerSocietes = mutation({
     const retenues: typeof societes = [];
     for (const s of societes) {
       const erreur = erreurIdentiteSociete(s, retenues);
-      if (erreur) throw new Error(erreur);
+      if (erreur) throw new ConvexError(erreur);
       retenues.push(s);
     }
     // On ne garde que les lignes qui portent au moins une valeur : une ligne entièrement vide
@@ -80,7 +80,7 @@ export const enregistrerSocietes = mutation({
       .filter((s) => Object.entries(s).some(([c, v]) => c !== "societe" && v));
 
     const existant = await ctx.db.query("parametresEntreprise").first();
-    if (!existant) throw new Error("Renseignez d'abord les informations de l'entreprise.");
+    if (!existant) throw new ConvexError("Renseignez d'abord les informations de l'entreprise.");
     await ctx.db.patch(existant._id, { societes: nettoyees as any });
     await journaliser(ctx, {
       auteurId: me._id, auteurNom: me.nom ?? me.email, action: "parametres_modification",
@@ -95,7 +95,7 @@ export const modifierCourrier = mutation({
   handler: async (ctx, args) => {
     await requireDroit(ctx, "/paie/courrier", "faire");
     const existant = await ctx.db.query("parametresEntreprise").first();
-    if (!existant) throw new Error("Paramètres entreprise non initialisés.");
+    if (!existant) throw new ConvexError("Paramètres entreprise non initialisés.");
     await ctx.db.patch(existant._id, args);
   },
 });
@@ -208,9 +208,9 @@ export const enregistrerReglages = mutation({
     const me = await requireDroit(ctx, "/parametres", "faire");
     const reglagesComplets = reglagesDe(reglages);
     const erreurs = validerReglages(reglagesComplets);
-    if (erreurs.length) throw new Error(erreurs.join(" "));
+    if (erreurs.length) throw new ConvexError(erreurs.join(" "));
     const existant = await ctx.db.query("parametresEntreprise").first();
-    if (!existant) throw new Error("Paramètres entreprise non initialisés.");
+    if (!existant) throw new ConvexError("Paramètres entreprise non initialisés.");
     const avant = reglagesDe(existant.reglages);
     // Comparaison par VALEUR : depuis `crFenetresParPoste`, un réglage peut être un tableau, et
     // `!==` sur deux tableaux est toujours vrai. Sans ça, chaque enregistrement journaliserait une
@@ -231,14 +231,14 @@ export const enregistrerDroitsRoles = mutation({
   handler: async (ctx, { droits }) => {
     const me = await requireDroit(ctx, "/parametres", "faire");
     const existant = await ctx.db.query("parametresEntreprise").first();
-    if (!existant) throw new Error("Paramètres entreprise non initialisés.");
+    if (!existant) throw new ConvexError("Paramètres entreprise non initialisés.");
     const avant = existant.droitsRoles ?? [];
     const surcharges: SurchargeRole[] = [];
     const changes: string[] = [];
     for (const d of droits) {
       const role = d.role as Role;
       const m = MODULE_PAR_CLE[d.module];
-      if (!m || !(role in NIVEAU)) throw new Error(`Case inconnue : ${d.role} × ${d.module}`);
+      if (!m || !(role in NIVEAU)) throw new ConvexError(`Case inconnue : ${d.role} × ${d.module}`);
       if (estVerrouille(role, d.module)) continue;
       const c = normaliser(m, d);
       const defaut = normaliser(m, celluleParDefaut(role, m));

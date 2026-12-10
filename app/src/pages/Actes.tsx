@@ -354,7 +354,7 @@ export function Actes() {
                   <BoutonPdf
                     variant="outline"
                     titre="Aperçu PDF — à vérifier avant d'imprimer"
-                    generer={() => pdfApercu({ corps: apercu, titre: modele.libelle })}
+                    generer={() => pdfApercu({ entiteId: entiteIdTyped, corps: apercu, titre: modele.libelle })}
                   >
                     Aperçu PDF
                   </BoutonPdf>
@@ -365,7 +365,7 @@ export function Actes() {
                     mode="imprimer"
                     variant="outline"
                     titre="Imprimer sur le papier à en-tête"
-                    generer={() => pdfApercu({ corps: apercu, titre: modele.libelle })}
+                    generer={() => pdfApercu({ entiteId: entiteIdTyped, corps: apercu, titre: modele.libelle })}
                   >
                     Imprimer
                   </BoutonPdf>

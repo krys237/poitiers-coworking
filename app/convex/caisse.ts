@@ -2,7 +2,7 @@
 // Module séparé des Primes médecins depuis le 09/10/2026 : les deux écrans relèvent de personnes
 // différentes, donc de droits différents (`/caisse` et `/primes-medecins`).
 import { query, mutation, QueryCtx, MutationCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
 import { controlerVerrou, etatVerrou, moisPrecedents } from "./lib/verrouSaisie";
@@ -30,7 +30,7 @@ async function verifierModuleCaisse(ctx: Ctx, entiteId: Id<"entites"> | undefine
 // doit pas être possible, et une exception est le bon outil là où une saisie est en jeu.
 async function exigerModuleCaisse(ctx: Ctx, entiteId: Id<"entites"> | undefined) {
   const mod = await verifierModuleCaisse(ctx, entiteId);
-  if (!mod.configure) throw new Error(`La Caisse du mois n'est pas configurée pour « ${mod.entiteNom} ». Activez-la dans Paramètres → Sociétés avant de saisir.`);
+  if (!mod.configure) throw new ConvexError(`La Caisse du mois n'est pas configurée pour « ${mod.entiteNom} ». Activez-la dans Paramètres → Sociétés avant de saisir.`);
 }
 
 const CHAMPS = {
@@ -69,11 +69,11 @@ export const enregistrerLigne = mutation({
     const me = await requireDroit(ctx, "/caisse", "faire");
     await requireEntiteSiFournie(ctx, l.entiteId);
     await exigerModuleCaisse(ctx, l.entiteId);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(l.dateDebut) || !/^\d{4}-\d{2}-\d{2}$/.test(l.dateFin)) throw new Error("Dates au format AAAA-MM-JJ.");
-    if (l.dateFin < l.dateDebut) throw new Error("La date de fin précède la date de début.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(l.dateDebut) || !/^\d{4}-\d{2}-\d{2}$/.test(l.dateFin)) throw new ConvexError("Dates au format AAAA-MM-JJ.");
+    if (l.dateFin < l.dateDebut) throw new ConvexError("La date de fin précède la date de début.");
     if (ligneId) {
       const avant = await ctx.db.get(ligneId);
-      if (!avant) throw new Error("Ligne introuvable.");
+      if (!avant) throw new ConvexError("Ligne introuvable.");
       await controlerVerrou(ctx, me, avant, DEVERROUILLAGE, `caisse du ${avant.dateDebut} au ${avant.dateFin} (modification)`);
       await ctx.db.patch(ligneId, l); return ligneId;
     }

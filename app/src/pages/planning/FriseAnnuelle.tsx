@@ -78,7 +78,7 @@ export function FriseAnnuelle() {
   );
   // Membres désignables comme chefs de service. Requête dédiée, sous le droit du planning : la
   // liste complète des membres exige le droit « Membres », qu'un responsable du planning n'a pas.
-  const membres = useQuery(api.services.membresAssignables);
+  const membres = useQuery(api.services.membresAssignables, entiteActive ? { entiteId: entiteActive as any } : "skip");
   const optionsChefs = React.useMemo(
     () => (membres ?? []).map((m) => ({ valeur: m._id, libelle: m.nom, note: m.poste || undefined })),
     [membres],
@@ -569,6 +569,7 @@ export function FriseAnnuelle() {
         persistant={persistant}
         saisie={edition}
         annee={annee}
+        entiteId={entiteActive}
         employes={vue?.lignes}
         onFermer={() => setEdition(null)}
         onEnregistrer={enregistrer}
@@ -582,6 +583,7 @@ export function FriseAnnuelle() {
 function FormulaireConge({
   saisie,
   annee,
+  entiteId,
   persistant,
   employes,
   onFermer,
@@ -590,6 +592,7 @@ function FormulaireConge({
   saisie: Saisie | null;
   persistant?: boolean;
   annee: number;
+  entiteId?: string;
   employes?: { employeId: unknown; nom: string; matricule: string }[];
   onFermer: () => void;
   onEnregistrer: ReturnType<typeof useMutation>;
@@ -694,6 +697,7 @@ function FormulaireConge({
             disabled={!v.dateDebut || !v.joursOuvrables || (surcharge && !v.congeSuppMotif.trim())}
             onAction={() =>
               onEnregistrer({
+                ...(entiteId ? { entiteId: entiteId as any } : {}),
                 absenceId: v.absenceId ?? undefined,
                 employeId: v.employeId,
                 anneeReference: annee,

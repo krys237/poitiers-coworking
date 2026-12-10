@@ -1,7 +1,7 @@
 import { query, mutation, QueryCtx, MutationCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { Id } from "./_generated/dataModel";
-import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
+import { requireDroit, requireEntiteSiFournie, verifierAppartenanceEntite } from "./lib/authz";
 import { salaireDeBase } from "./lib/paie";
 import { rattachementsEffectifs, type Societe } from "./lib/societes";
 import { resumeMois, joursCalendaires, joursDansMois, periodesTouchees, PAYE_PAR_DEFAUT, CONGES_PAR_MOIS_DEFAUT, TypeAbsence } from "./lib/absences";
@@ -151,11 +151,14 @@ export const ajouterAbsence = mutation({
   handler: async (ctx, a) => {
     await requireDroit(ctx, "/paie/planning", "faire");
     await requireEntiteSiFournie(ctx, a.entiteId);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.dateDebut) || !/^\d{4}-\d{2}-\d{2}$/.test(a.dateFin)) throw new Error("Dates au format AAAA-MM-JJ.");
-    if (a.dateFin < a.dateDebut) throw new Error("La date de fin précède la date de début.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.dateDebut) || !/^\d{4}-\d{2}-\d{2}$/.test(a.dateFin)) throw new ConvexError("Dates au format AAAA-MM-JJ.");
+    if (a.dateFin < a.dateDebut) throw new ConvexError("La date de fin précède la date de début.");
+    const emp = await ctx.db.get(a.employeId);
+    if (!emp) throw new ConvexError("Employé introuvable.");
+    await verifierAppartenanceEntite(ctx, emp.entiteId, a.entiteId);
     const jours = joursCalendaires(a.dateDebut, a.dateFin);
     const paye = a.paye ?? PAYE_PAR_DEFAUT[a.type as TypeAbsence];
-    const entiteId = a.entiteId ?? (await ctx.db.get(a.employeId))?.entiteId;
+    const entiteId = a.entiteId ?? emp.entiteId;
     const id = await ctx.db.insert("absences", { entiteId, employeId: a.employeId, type: a.type, dateDebut: a.dateDebut, dateFin: a.dateFin, jours, paye, motif: a.motif });
     const periodes = await appliquerAuxSaisies(ctx, a.employeId, periodesTouchees(a));
     return { id, jours, periodes };
@@ -172,10 +175,11 @@ export const modifierAbsence = mutation({
   handler: async (ctx, { absenceId, ...patch }) => {
     await requireDroit(ctx, "/paie/planning", "faire");
     const ev = await ctx.db.get(absenceId);
-    if (!ev) throw new Error("Absence introuvable.");
+    if (!ev) throw new ConvexError("Absence introuvable.");
+    await verifierAppartenanceEntite(ctx, ev.entiteId);
     const dateDebut = patch.dateDebut ?? ev.dateDebut, dateFin = patch.dateFin ?? ev.dateFin;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateDebut) || !/^\d{4}-\d{2}-\d{2}$/.test(dateFin)) throw new Error("Dates au format AAAA-MM-JJ.");
-    if (dateFin < dateDebut) throw new Error("La date de fin précède la date de début.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateDebut) || !/^\d{4}-\d{2}-\d{2}$/.test(dateFin)) throw new ConvexError("Dates au format AAAA-MM-JJ.");
+    if (dateFin < dateDebut) throw new ConvexError("La date de fin précède la date de début.");
     const type = patch.type ?? ev.type;
     await ctx.db.patch(absenceId, {
       type, dateDebut, dateFin, jours: joursCalendaires(dateDebut, dateFin),
@@ -193,6 +197,7 @@ export const supprimerAbsence = mutation({
     await requireDroit(ctx, "/paie/planning", "faire");
     const ev = await ctx.db.get(absenceId);
     if (!ev) return { periodes: [] as string[] };
+    await verifierAppartenanceEntite(ctx, ev.entiteId);
     await ctx.db.delete(absenceId);
     const periodes = await appliquerAuxSaisies(ctx, ev.employeId, periodesTouchees(ev));
     return { periodes };
@@ -439,6 +444,7 @@ export const vueAnnuelle = query({
  */
 export const enregistrerCongeAnnuel = mutation({
   args: {
+    entiteId: v.optional(v.id("entites")),
     absenceId: v.optional(v.id("absences")),
     employeId: v.id("employes"),
     anneeReference: v.number(),
@@ -453,22 +459,25 @@ export const enregistrerCongeAnnuel = mutation({
   },
   handler: async (ctx, a) => {
     await requireDroit(ctx, "/paie/planning", "faire");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.dateDebut)) throw new Error("Date de départ au format AAAA-MM-JJ.");
+    const emp = await ctx.db.get(a.employeId);
+    if (!emp) throw new ConvexError("Employé introuvable.");
+    await verifierAppartenanceEntite(ctx, emp.entiteId, a.entiteId);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.dateDebut)) throw new ConvexError("Date de départ au format AAAA-MM-JJ.");
     if (!Number.isInteger(a.joursOuvrables) || a.joursOuvrables <= 0 || a.joursOuvrables > 120)
-      throw new Error("Le nombre de jours de congé doit être un entier compris entre 1 et 120.");
+      throw new ConvexError("Le nombre de jours de congé doit être un entier compris entre 1 et 120.");
     if (a.congeSuppManuel !== undefined && !a.congeSuppMotif?.trim())
-      throw new Error("Une surcharge du congé supplémentaire exige un motif (décision du 20/10/2026).");
+      throw new ConvexError("Une surcharge du congé supplémentaire exige un motif (décision du 20/10/2026).");
     if (a.remplacantId && a.remplacantId === a.employeId)
-      throw new Error("Un employé ne peut pas être son propre remplaçant.");
+      throw new ConvexError("Un employé ne peut pas être son propre remplaçant.");
     if (a.observation && !(a.observation in LIBELLE_OBSERVATION))
-      throw new Error(`Observation inconnue : ${a.observation}`);
+      throw new ConvexError(`Observation inconnue : ${a.observation}`);
 
     const feriesLignes = await ctx.db
       .query("joursFeries")
       .withIndex("by_annee", (q) => q.eq("annee", +a.dateDebut.slice(0, 4)))
       .collect();
     if (!feriesLignes.length)
-      throw new Error(
+      throw new ConvexError(
         `Aucun jour férié enregistré pour ${a.dateDebut.slice(0, 4)} : initialisez le calendrier avant de poser un congé.`,
       );
     const feries = indexFeries(feriesLignes.map((f) => ({ date: f.date, chome: f.chome })));
@@ -477,6 +486,7 @@ export const enregistrerCongeAnnuel = mutation({
     const retour = dateRetour(a.dateDebut, a.joursOuvrables, feries);
 
     const commun = {
+      entiteId: a.entiteId ?? emp.entiteId,
       employeId: a.employeId,
       type: "conge_paye" as const,
       dateDebut: a.dateDebut,
@@ -498,7 +508,8 @@ export const enregistrerCongeAnnuel = mutation({
     let periodesAvant: string[] = [];
     if (a.absenceId) {
       const ev = await ctx.db.get(a.absenceId);
-      if (!ev) throw new Error("Congé introuvable.");
+      if (!ev) throw new ConvexError("Congé introuvable.");
+      await verifierAppartenanceEntite(ctx, ev.entiteId, a.entiteId ?? emp.entiteId);
       periodesAvant = periodesTouchees(ev);
       await ctx.db.patch(a.absenceId, commun);
     } else {
@@ -538,6 +549,7 @@ export const catalogueAbsences = query({
  */
 export const controlerAvantSaisie = query({
   args: {
+    entiteId: v.optional(v.id("entites")),
     employeId: v.id("employes"),
     type: TYPE,
     dateDebut: v.string(),
@@ -547,6 +559,8 @@ export const controlerAvantSaisie = query({
   },
   handler: async (ctx, a) => {
     await requireDroit(ctx, "/paie/planning");
+    const emp = await ctx.db.get(a.employeId);
+    await verifierAppartenanceEntite(ctx, emp?.entiteId, a.entiteId);
     const annee = a.dateDebut.slice(0, 4);
     const toutes = await ctx.db
       .query("absences")
@@ -578,6 +592,8 @@ export const serviceEffectif = query({
   handler: async (ctx, { entiteId, employeId, annee }) => {
     await requireDroit(ctx, "/paie/planning");
     await requireEntiteSiFournie(ctx, entiteId);
+    const emp = await ctx.db.get(employeId);
+    await verifierAppartenanceEntite(ctx, emp?.entiteId, entiteId);
     const toutes = await ctx.db
       .query("absences")
       .withIndex("by_employe", (q) => q.eq("employeId", employeId))
@@ -600,11 +616,12 @@ export const serviceEffectif = query({
  * Le diviseur journalier n'est imposé par aucun texte (voir A-VERIFIER) : il vient des réglages.
  */
 export const remuneration = query({
-  args: { employeId: v.id("employes"), type: TYPE, jours: v.number(), rangMois: v.optional(v.number()) },
+  args: { entiteId: v.optional(v.id("entites")), employeId: v.id("employes"), type: TYPE, jours: v.number(), rangMois: v.optional(v.number()) },
   handler: async (ctx, a) => {
     await requireDroit(ctx, "/paie/planning");
     const e = await ctx.db.get(a.employeId);
-    if (!e) throw new Error("Employé introuvable.");
+    if (!e) throw new ConvexError("Employé introuvable.");
+    await verifierAppartenanceEntite(ctx, e.entiteId, a.entiteId);
     return remunererAbsence(a.type, a.jours, salaireDeBase(e), {
       diviseurJournalier: e.joursBase ?? 30,
       rangMois: a.rangMois,

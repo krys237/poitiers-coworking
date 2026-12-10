@@ -5,7 +5,7 @@
 // Les lignes vivent dans la table partagée `primesMedecins` avec `contexte: "stats"` ; le contexte
 // « audit » appartient au module Audit, cloisonné (convex/audit.ts).
 import { query, mutation, QueryCtx, MutationCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
 import { controlerVerrou, etatVerrou } from "./lib/verrouSaisie";
@@ -31,7 +31,7 @@ async function verifierModulePrimes(ctx: Ctx, entiteId: Id<"entites"> | undefine
 // être possible, et une exception est le bon outil là où une saisie est en jeu.
 async function exigerModulePrimes(ctx: Ctx, entiteId: Id<"entites"> | undefined) {
   const mod = await verifierModulePrimes(ctx, entiteId);
-  if (!mod.configure) throw new Error(`Les Primes médecins ne sont pas configurées pour « ${mod.entiteNom} ». Activez ce module dans Paramètres → Sociétés avant de saisir.`);
+  if (!mod.configure) throw new ConvexError(`Les Primes médecins ne sont pas configurées pour « ${mod.entiteNom} ». Activez ce module dans Paramètres → Sociétés avant de saisir.`);
 }
 
 export const liste = query({
@@ -76,11 +76,11 @@ export const enregistrer = mutation({
     const me = await requireDroit(ctx, "/primes-medecins", "faire");
     await requireEntiteSiFournie(ctx, p.entiteId);
     await exigerModulePrimes(ctx, p.entiteId);
-    if (!p.designation.trim()) throw new Error("Nom du médecin requis.");
+    if (!p.designation.trim()) throw new ConvexError("Nom du médecin requis.");
     const doc = { contexte: "stats" as const, ...p, designation: p.designation.trim(), montant: montantTotalPrime(p.actes, p.montantUnitaire) };
     if (primeId) {
       const avant = await ctx.db.get(primeId);
-      if (!avant) throw new Error("Prime introuvable.");
+      if (!avant) throw new ConvexError("Prime introuvable.");
       await controlerVerrou(ctx, me, avant, DEVERROUILLAGE, `prime de ${avant.designation} (modification)`);
       await ctx.db.patch(primeId, doc); return primeId;
     }

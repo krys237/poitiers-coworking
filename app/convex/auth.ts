@@ -7,6 +7,7 @@
 // Règle d'or : une inscription NE DONNE AUCUN DROIT. Soit l'e-mail a été pré-provisionné par
 // le Directeur Général (écran Membres) et le compte reprend le rôle prévu, soit le compte
 // arrive « en attente d'autorisation » et n'accède à rien tant qu'un DG ne l'a pas activé.
+import { ConvexError } from "convex/values";
 import { convexAuth } from "@convex-dev/auth/server";
 import { Password } from "@convex-dev/auth/providers/Password";
 import { ResendOTP } from "./authResendOtp";
@@ -27,7 +28,7 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
     // Mot de passe : inscription et connexion par e-mail + mot de passe.
     Password({
       // Règles dans lib/motDePasse.ts (8 caractères, lettres et chiffres — décision du 13/10/2026).
-      validatePasswordRequirements: (mot: string) => { const e = erreurMotDePasse(mot); if (e) throw new Error(e); },
+      validatePasswordRequirements: (mot: string) => { const e = erreurMotDePasse(mot); if (e) throw new ConvexError(e); },
     }),
     // Code à usage unique reçu par e-mail (utile quand le mot de passe est oublié,
     // et pour les membres qui ne veulent pas en gérer un).
@@ -41,7 +42,7 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
       if (existingUserId) return existingUserId as Id<"users">;
 
       const email = String(profile.email ?? "").trim().toLowerCase();
-      if (!email) throw new Error("Une adresse e-mail est requise pour créer un compte.");
+      if (!email) throw new ConvexError("Une adresse e-mail est requise pour créer un compte.");
 
       const existant = await c.db.query("users").withIndex("email", (q) => q.eq("email", email)).first();
       if (existant) {
@@ -83,13 +84,13 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
     async beforeSessionCreation(ctx, { userId }) {
       const c = typer(ctx);
       const u = await c.db.get(userId as Id<"users">);
-      if (!u) throw new Error("Compte introuvable.");
+      if (!u) throw new ConvexError("Compte introuvable.");
 
       // Un compte en attente OBTIENT une session : c'est ce qui permet d'afficher l'écran
       // « votre compte attend une validation » plutôt qu'une erreur opaque. Il n'accède à
       // rien pour autant — `requireLevel` refuse tout membre dont `isActive` est faux.
       if (!u.isActive && !u.enAttente) {
-        throw new Error("Ce compte a été désactivé. Contactez le Directeur Général.");
+        throw new ConvexError("Ce compte a été désactivé. Contactez le Directeur Général.");
       }
 
       await journaliser(c, {

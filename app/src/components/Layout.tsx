@@ -1,8 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useQuery } from "convex/react";
+import { toast } from "sonner";
 import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import { Role, type Cellule } from "../../convex/rbac";
 import { Header } from "./Header";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -43,7 +45,7 @@ import {
 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FournisseurEntite, useEntite } from "@/app/EntiteActive";
-import { droitsDansEntite } from "../../convex/lib/modulesEntite";
+import { droitsDansEntite, moduleOuvertSurEntite } from "../../convex/lib/modulesEntite";
 import { BandeauEntite } from "@/components/app/bandeau-entite";
 import { InvitationPush } from "@/components/app/invitation-push";
 import { useMe } from "../auth/useMe";
@@ -153,17 +155,23 @@ function SidebarContent({
   /** Repli manuel vers le rail — absent sur la barre mobile (le tiroir se ferme autrement). */
   onReplier?: () => void;
 }) {
-  // Ce qui attend une décision de MA part sur les tickets (N5). La requête rend 0 pour qui
-  // n'arbitre ni ne traite : la pastille ne s'affiche donc que chez les deux destinataires.
-  const ticketsEnAttente = useQuery(api.tickets.enAttente, {}) ?? 0;
   // INTERSECTION, jamais une substitution : la société dit ce qui existe chez elle, les droits
   // disent ce que CE membre y fait. Un module fermé sur la société disparaît du menu même pour
   // le Directeur Général ; un droit grand ouvert ne fait réapparaître aucun module fermé.
-  const { modulesActifs } = useEntite();
-  const droits = useMemo(
-    () => droitsDansEntite<Cellule>(me?.droits ?? {}, modulesActifs),
-    [me?.droits, modulesActifs],
-  );
+  const { entiteId, entite, nom, modulesActifs } = useEntite();
+  const droits = useMemo(() => {
+    const d = droitsDansEntite<Cellule>(me?.droits ?? {}, modulesActifs);
+    if (me?.role === "super_admin" && me?.droits?.["/api-readme"]) {
+      d["/api-readme"] = me.droits["/api-readme"];
+    }
+    return d;
+  }, [me?.droits, me?.role, modulesActifs]);
+  // Ce qui attend une décision de MA part sur les tickets (N5). La requête rend 0 pour qui
+  // n'arbitre ni ne traite : la pastille ne s'affiche donc que chez les deux destinataires.
+  const ticketsEnAttente = useQuery(
+    api.tickets.enAttente,
+    entiteId && droits?.["/tickets"]?.voir ? { entiteId: entiteId as Id<"entites"> } : "skip",
+  ) ?? 0;
   return (
     <div className="relative flex h-full flex-col justify-between bg-gradient-to-b from-blue-600 via-[#0077b6] to-[#0077b6] text-slate-800 overflow-hidden border-r border-blue-700/30">
       {/*
@@ -187,19 +195,27 @@ function SidebarContent({
         </button>
       )}
 
-      {/* 2. En-tête : Logo Cowork & Titre Institutionnel */}
+      {/* 2. En-tête : Logo & Titre Institutionnel de la société active */}
       <div className="relative z-10 flex flex-col items-center px-4 pt-5 pb-3 text-center">
-        {/* Badge blanc : le logo est bleu nuit, il lui faut un fond clair sur le dégradé de la
-            barre latérale. Padding uniforme depuis que la forme est carrée et non plus paysage. */}
-        <div className="flex items-center justify-center rounded-2xl bg-white p-2 shadow-md ring-1 ring-black/5">
-          <img
-            src={logoCowork}
-            alt="POITIERS COWORKING"
-            className="h-9 w-auto object-contain"
-          />
+        <div className="flex h-12 min-w-12 items-center justify-center rounded-2xl bg-white px-2.5 py-2 shadow-md ring-1 ring-black/5">
+          {entite?.logoUrl ? (
+            <img
+              src={entite.logoUrl}
+              alt={nom ?? "Logo société"}
+              className="h-9 w-auto max-w-[140px] object-contain"
+            />
+          ) : !entite || entite.code === "poitiers" ? (
+            <img
+              src={logoCowork}
+              alt={nom ?? "POITIERS COWORKING"}
+              className="h-9 w-auto object-contain"
+            />
+          ) : (
+            <Building2 className="h-7 w-7 text-ocean-profond" aria-hidden="true" />
+          )}
         </div>
         <div className="mt-2.5 text-xs font-bold tracking-wider uppercase text-white drop-shadow-sm">
-          Polyclinique de Poitiers
+          {nom ?? "Plateforme"}
         </div>
         <div className="text-2xs font-medium text-blue-100/90">
           Plateforme de gestion & paie
@@ -335,13 +351,19 @@ function RailLateral({
   onDeplier: () => void;
 }) {
   // Même intersection que la barre dépliée (`SidebarContent`) : voir ce commentaire plus haut.
-  const { modulesActifs } = useEntite();
-  const droits = useMemo(
-    () => droitsDansEntite<Cellule>(me?.droits ?? {}, modulesActifs),
-    [me?.droits, modulesActifs],
-  );
+  const { entiteId, entite, nom, modulesActifs } = useEntite();
+  const droits = useMemo(() => {
+    const d = droitsDansEntite<Cellule>(me?.droits ?? {}, modulesActifs);
+    if (me?.role === "super_admin" && me?.droits?.["/api-readme"]) {
+      d["/api-readme"] = me.droits["/api-readme"];
+    }
+    return d;
+  }, [me?.droits, me?.role, modulesActifs]);
   const items = NAV.flatMap((g) => g.items).filter((i) => !!droits?.[i.perm]?.voir);
-  const ticketsEnAttente = useQuery(api.tickets.enAttente, {}) ?? 0;
+  const ticketsEnAttente = useQuery(
+    api.tickets.enAttente,
+    entiteId && droits?.["/tickets"]?.voir ? { entiteId: entiteId as Id<"entites"> } : "skip",
+  ) ?? 0;
   return (
     <div className="relative flex h-full flex-col justify-between overflow-hidden border-r border-blue-700/30 bg-gradient-to-b from-blue-600 via-[#0077b6] to-[#0077b6]">
       <div
@@ -358,7 +380,13 @@ function RailLateral({
           défaut. */}
       <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto px-3 pt-3.5">
         <div className="mb-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white shadow-md ring-1 ring-black/5">
-          <img src={logoCowork} alt="POITIERS COWORKING" className="h-6 w-auto object-contain" />
+          {entite?.logoUrl ? (
+            <img src={entite.logoUrl} alt={nom ?? "Logo"} className="h-6 w-6 object-contain" />
+          ) : !entite || entite.code === "poitiers" ? (
+            <img src={logoCowork} alt={nom ?? "POITIERS COWORKING"} className="h-6 w-auto object-contain" />
+          ) : (
+            <Building2 className="h-5 w-5 text-ocean-profond" aria-hidden="true" />
+          )}
         </div>
         <nav className="flex flex-col gap-1" aria-label="Navigation principale (repliée)">
           {items.map((item) => {
@@ -435,12 +463,24 @@ function RailLateral({
  */
 export function SelecteurEntite() {
   const { entiteId, entites, basculer } = useEntite();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
   if (entites.length < 2 || !entiteId) return null;
+  const changer = (id: string) => {
+    const cible = entites.find((e) => e.entiteId === id);
+    basculer(id);
+    if (cible) {
+      if (pathname !== "/mon-compte" && !moduleOuvertSurEntite(cible.modulesActifs, pathname)) {
+        navigate("/");
+      }
+      toast.info(`Société active : ${cible.nom}`);
+    }
+  };
   return (
     <div className="flex items-center justify-end gap-2 border-b border-filet bg-surface/80 px-4 py-1.5 print:hidden sm:px-6 lg:px-8">
       <Building2 className="h-3.5 w-3.5 text-encre-pale" aria-hidden="true" />
       <span className="text-2xs font-semibold uppercase tracking-wide text-encre-pale">Société</span>
-      <Select value={entiteId} onValueChange={basculer}>
+      <Select value={entiteId} onValueChange={changer}>
         <SelectTrigger size="sm" className="h-7 w-auto min-w-44 bg-white text-xs font-medium" aria-label="Société active">
           <SelectValue />
         </SelectTrigger>
@@ -522,11 +562,21 @@ export function Layout() {
         <main className={cn("flex-1 p-4 print:p-0", rail ? "sm:p-5" : "sm:p-6 lg:p-8")}>
           <InvitationPush className="mb-4" />
           <BandeauEntite className="mb-4" />
-          <Outlet />
+          <ContenuEntite />
         </main>
       </div>
     </div>
     </RailContext.Provider>
     </FournisseurEntite>
+  );
+}
+
+/** Démonte et réinitialise proprement tout écran actif dès que la société bascule. */
+function ContenuEntite() {
+  const { entiteId } = useEntite();
+  return (
+    <div key={entiteId ?? "chargement"}>
+      <Outlet />
+    </div>
   );
 }

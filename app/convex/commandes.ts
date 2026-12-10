@@ -1,7 +1,7 @@
 import { query, mutation, internalMutation } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { Doc } from "./_generated/dataModel";
-import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
+import { requireDroit, requireEntite, requireEntiteSiFournie, verifierAppartenanceEntite } from "./lib/authz";
 import { prochaineReference } from "./lib/scopeEntite";
 import { comparer, totalCommande, normaliserCleProduit } from "./lib/commandes";
 import { notifier } from "./notifications";
@@ -111,6 +111,8 @@ export const detail = query({
     await requireEntiteSiFournie(ctx, entiteId);
     const c = await ctx.db.get(commandeId);
     if (!c) return null;
+    if (entiteId && c.entiteId && String(c.entiteId) !== String(entiteId)) return null;
+    if (c.entiteId) await requireEntite(ctx, c.entiteId);
     const entiteScope = entiteId ?? c.entiteId;
     const toutes = entiteScope
       ? (await ctx.db.query("commandes").withIndex("by_entite_date", (q) => q.eq("entiteId", entiteScope)).collect()).filter((x) => x.type === c.type)
@@ -219,7 +221,7 @@ export const creer = mutation({
   handler: async (ctx, a) => {
     const user = await requireDroit(ctx, "/commandes", "faire");
     await requireEntiteSiFournie(ctx, a.entiteId);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date)) throw new Error("Date au format AAAA-MM-JJ.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date)) throw new ConvexError("Date au format AAAA-MM-JJ.");
 
     // Recherche des antécédents d'achats dans les commandes antérieures non rejetées
     const commandesPrecedentes = a.entiteId
@@ -280,8 +282,8 @@ export const creer = mutation({
       })
       .filter((l) => l.produit);
 
-    if (!lignes.length) throw new Error("Au moins une ligne de produit est requise.");
-    if (lignes.some((l) => !(l.quantite > 0) || l.prixUnitaire < 0)) throw new Error("Quantités > 0 et prix ≥ 0 requis.");
+    if (!lignes.length) throw new ConvexError("Au moins une ligne de produit est requise.");
+    if (lignes.some((l) => !(l.quantite > 0) || l.prixUnitaire < 0)) throw new ConvexError("Quantités > 0 et prix ≥ 0 requis.");
     const annee = +a.date.slice(0, 4);
     const existantes = a.entiteId
       ? await ctx.db
@@ -331,18 +333,32 @@ export const modifier = mutation({
   handler: async (ctx, a) => {
     const user = await requireDroit(ctx, "/commandes", "faire");
     const c = await ctx.db.get(a.commandeId);
-    if (!c) throw new Error("Commande introuvable.");
-    if (c.statut !== "preparation" && c.statut !== "rejetee") {
-      throw new Error(`Seul un bon au statut "Préparation" (ou "Rejeté") peut être modifié. Ce bon est actuellement "${c.statut}".`);
+    if (!c) throw new ConvexError("Commande introuvable.");
+    await verifierAppartenanceEntite(ctx, c.entiteId);
+    if (a.fournisseurId) {
+      const f = await ctx.db.get(a.fournisseurId);
+      if (!f) throw new ConvexError("Fournisseur introuvable.");
+      if (c.entiteId && f.entiteId && String(f.entiteId) !== String(c.entiteId)) {
+        throw new ConvexError(`Le fournisseur « ${f.nom} » appartient à une autre société.`);
+      }
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date)) throw new Error("Date au format AAAA-MM-JJ.");
+    if (c.statut !== "preparation" && c.statut !== "rejetee") {
+      throw new ConvexError(`Seul un bon au statut "Préparation" (ou "Rejeté") peut être modifié. Ce bon est actuellement "${c.statut}".`);
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date)) throw new ConvexError("Date au format AAAA-MM-JJ.");
 
     const typeFinal = a.type ?? c.type;
-    const commandesPrecedentes = await ctx.db
-      .query("commandes")
-      .withIndex("by_type_date", (q) => q.eq("type", typeFinal))
-      .order("desc")
-      .collect();
+    const commandesPrecedentes = c.entiteId
+      ? (await ctx.db
+          .query("commandes")
+          .withIndex("by_entite_date", (q) => q.eq("entiteId", c.entiteId))
+          .order("desc")
+          .collect()).filter((cp) => cp.type === typeFinal)
+      : await ctx.db
+          .query("commandes")
+          .withIndex("by_type_date", (q) => q.eq("type", typeFinal))
+          .order("desc")
+          .collect();
 
     const antecedentsMap = new Map<string, { date: string; quantite: number; prixUnitaire: number; reference: string }>();
     for (const cp of commandesPrecedentes) {
@@ -395,9 +411,9 @@ export const modifier = mutation({
       })
       .filter((l) => l.produit);
 
-    if (!lignes.length) throw new Error("Au moins une ligne de produit est requise.");
+    if (!lignes.length) throw new ConvexError("Au moins une ligne de produit est requise.");
     if (lignes.some((l) => !(l.quantite > 0) || l.prixUnitaire < 0)) {
-      throw new Error("Quantités > 0 et prix ≥ 0 requis.");
+      throw new ConvexError("Quantités > 0 et prix ≥ 0 requis.");
     }
     const maintenant = new Date().toISOString();
     const auteur = user.nom ?? user.email;
@@ -424,9 +440,10 @@ export const supprimer = mutation({
   handler: async (ctx, { commandeId }) => {
     await requireDroit(ctx, "/commandes", "faire");
     const c = await ctx.db.get(commandeId);
-    if (!c) throw new Error("Commande introuvable.");
+    if (!c) throw new ConvexError("Commande introuvable.");
+    await verifierAppartenanceEntite(ctx, c.entiteId);
     if (c.statut !== "preparation" && c.statut !== "rejetee") {
-      throw new Error(`Seul un bon au statut "Préparation" (ou "Rejeté") peut être supprimé.`);
+      throw new ConvexError(`Seul un bon au statut "Préparation" (ou "Rejeté") peut être supprimé.`);
     }
     await ctx.db.delete(commandeId);
   },
@@ -444,12 +461,13 @@ export const changerStatut = mutation({
       ? requireDroit(ctx, "/commandes/validation", "faire")
       : requireDroit(ctx, "/commandes", "faire"));
     const c = await ctx.db.get(commandeId);
-    if (!c) throw new Error("Commande introuvable.");
+    if (!c) throw new ConvexError("Commande introuvable.");
+    await verifierAppartenanceEntite(ctx, c.entiteId);
     const transitionsPossibles = TRANSITIONS[c.statut] ?? [];
     if (!transitionsPossibles.includes(statut)) {
-      throw new Error(`Transition ${c.statut} → ${statut} non autorisée.`);
+      throw new ConvexError(`Transition ${c.statut} → ${statut} non autorisée.`);
     }
-    if (statut === "rejetee" && !commentaire?.trim()) throw new Error("Un motif de rejet est requis.");
+    if (statut === "rejetee" && !commentaire?.trim()) throw new ConvexError("Un motif de rejet est requis.");
     const maintenant = new Date().toISOString();
     const auteur = user.nom ?? user.email;
     const commentaires = commentaire?.trim()
@@ -471,6 +489,7 @@ export const changerStatut = mutation({
       statut === "rejetee"    ? "commande_rejetee" : null;
     if (typeNotif) {
       await notifier(ctx, {
+        entiteId: c.entiteId,
         type: typeNotif,
         acteurId: user._id,
         acteurNom: auteur,
@@ -491,9 +510,11 @@ export const commenter = mutation({
     const user = await requireDroit(ctx, "/commandes", "faire");
     const c = await ctx.db.get(commandeId);
     if (!c || !texte.trim()) return;
+    await verifierAppartenanceEntite(ctx, c.entiteId);
     const auteur = user.nom ?? user.email;
     await ctx.db.patch(commandeId, { commentaires: [...c.commentaires, { auteur, texte: texte.trim(), date: new Date().toISOString() }] });
     await notifier(ctx, {
+      entiteId: c.entiteId,
       type: "commande_commentaire",
       acteurId: user._id,
       acteurNom: auteur,
@@ -520,9 +541,10 @@ export const signalerLitige = mutation({
   handler: async (ctx, { commandeId, motif, description }) => {
     const user = await requireDroit(ctx, "/commandes", "faire");
     const c = await ctx.db.get(commandeId);
-    if (!c) throw new Error("Commande introuvable.");
+    if (!c) throw new ConvexError("Commande introuvable.");
+    await verifierAppartenanceEntite(ctx, c.entiteId);
     if (c.statut !== "en_reception" && c.statut !== "livree") {
-      throw new Error("Un litige ne peut être signalé que sur une commande en cours de réception.");
+      throw new ConvexError("Un litige ne peut être signalé que sur une commande en cours de réception.");
     }
     const maintenant = new Date().toISOString();
     const auteur = user.nom ?? user.email;
@@ -550,6 +572,7 @@ export const signalerLitige = mutation({
       ],
     });
     await notifier(ctx, {
+      entiteId: c.entiteId,
       type: "commande_litige",
       acteurId: user._id,
       acteurNom: auteur,
@@ -571,9 +594,10 @@ export const resoudreLitigeEtCloturer = mutation({
   handler: async (ctx, { commandeId, commentaire }) => {
     const user = await requireDroit(ctx, "/commandes", "faire");
     const c = await ctx.db.get(commandeId);
-    if (!c) throw new Error("Commande introuvable.");
+    if (!c) throw new ConvexError("Commande introuvable.");
+    await verifierAppartenanceEntite(ctx, c.entiteId);
     if (c.statut !== "en_litige") {
-      throw new Error("Cette commande n'est pas en litige.");
+      throw new ConvexError("Cette commande n'est pas en litige.");
     }
     const maintenant = new Date().toISOString();
     const auteur = user.nom ?? user.email;
@@ -607,7 +631,8 @@ export const confirmerReceptionConforme = mutation({
   handler: async (ctx, { commandeId, commentaire }) => {
     const user = await requireDroit(ctx, "/commandes", "faire");
     const c = await ctx.db.get(commandeId);
-    if (!c) throw new Error("Commande introuvable.");
+    if (!c) throw new ConvexError("Commande introuvable.");
+    await verifierAppartenanceEntite(ctx, c.entiteId);
     const maintenant = new Date().toISOString();
     const auteur = user.nom ?? user.email;
     const note = commentaire?.trim()
@@ -651,13 +676,13 @@ export const changerFournisseur = mutation({
     await requireEntiteSiFournie(ctx, entiteId);
 
     const c = await ctx.db.get(commandeId);
-    if (!c) throw new Error("Commande introuvable.");
+    if (!c) throw new ConvexError("Commande introuvable.");
     if (entiteId && c.entiteId && c.entiteId !== entiteId) {
-      throw new Error("Ce bon n'appartient pas à la société sélectionnée.");
+      throw new ConvexError("Ce bon n'appartient pas à la société sélectionnée.");
     }
     // Même règle, et même phrase, que `modifier` : un bon transmis ne se retouche plus.
     if (c.statut !== "preparation" && c.statut !== "rejetee") {
-      throw new Error(
+      throw new ConvexError(
         `Seul un bon au statut "Préparation" (ou "Rejeté") peut changer de fournisseur. Ce bon est actuellement "${c.statut}".`
       );
     }
@@ -665,10 +690,10 @@ export const changerFournisseur = mutation({
     let nouveau: Doc<"fournisseurs"> | null = null;
     if (fournisseurId) {
       nouveau = await ctx.db.get(fournisseurId);
-      if (!nouveau) throw new Error("Fournisseur introuvable.");
-      if (!nouveau.actif) throw new Error(`Le fournisseur « ${nouveau.nom} » est désactivé.`);
+      if (!nouveau) throw new ConvexError("Fournisseur introuvable.");
+      if (!nouveau.actif) throw new ConvexError(`Le fournisseur « ${nouveau.nom} » est désactivé.`);
       if (c.entiteId && nouveau.entiteId && nouveau.entiteId !== c.entiteId) {
-        throw new Error(`Le fournisseur « ${nouveau.nom} » appartient à une autre société.`);
+        throw new ConvexError(`Le fournisseur « ${nouveau.nom} » appartient à une autre société.`);
       }
     }
 

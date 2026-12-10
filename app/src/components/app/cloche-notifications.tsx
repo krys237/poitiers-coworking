@@ -10,6 +10,7 @@ import { Bell, CheckCheck } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { Importance } from "../../../convex/lib/notifications";
+import { useEntite } from "@/app/EntiteActive";
 import { Button } from "@/components/ui/button";
 import { Flag, type FlagVariant } from "@/components/ui/flag";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -53,8 +54,10 @@ export function tempsRelatif(iso: string): string {
 export function ClocheNotifications() {
   const [ouvert, setOuvert] = useState(false);
   const navigate = useNavigate();
-  const nonLues = useQuery(api.notifications.nonLues);
-  const historique = useQuery(api.notifications.historique, { limite: 15 });
+  const { entiteId } = useEntite();
+  const entiteIdTyped = entiteId as Id<"entites"> | undefined;
+  const nonLues = useQuery(api.notifications.nonLues, entiteIdTyped ? { entiteId: entiteIdTyped } : "skip");
+  const historique = useQuery(api.notifications.historique, entiteIdTyped ? { entiteId: entiteIdTyped, limite: 15 } : "skip");
   const marquerLue = useMutation(api.notifications.marquerLue);
   const marquerToutesLues = useMutation(api.notifications.marquerToutesLues);
 
@@ -165,8 +168,8 @@ export function ClocheNotifications() {
           <Button
             variant="ghost"
             size="sm"
-            disabled={total === 0}
-            onClick={() => void marquerToutesLues({})}
+            disabled={total === 0 || !entiteIdTyped}
+            onClick={() => void marquerToutesLues(entiteIdTyped ? { entiteId: entiteIdTyped } : {})}
             className="h-7 gap-1 px-2 text-xs text-encre-douce hover:text-encre"
           >
             <CheckCheck className="h-3.5 w-3.5" />

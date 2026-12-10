@@ -1,6 +1,7 @@
 // Fournisseur « code à usage unique par e-mail » (OTP) pour Convex Auth.
 // Le code à 6 chiffres est envoyé via l'API HTTP Resend — la même que le courrier de paie
 // (`paiePdf.envoyerCourrier`), donc une seule clé `RESEND_API_KEY` sert aux deux usages.
+import { ConvexError } from "convex/values";
 import { Email } from "@convex-dev/auth/providers/Email";
 
 const DUREE_S = 10 * 60; // validité du code
@@ -50,7 +51,7 @@ export const ResendOTP = Email({
         console.warn(`[auth] mode dev — code de connexion pour ${email} : ${token} (valable ${MINUTES} min)`);
         return;
       }
-      throw new Error("Envoi d'e-mail non configuré : définir RESEND_API_KEY sur le déploiement Convex.");
+      throw new ConvexError("Envoi d'e-mail non configuré : définir RESEND_API_KEY sur le déploiement Convex.");
     }
 
     const res = await fetch("https://api.resend.com/emails", {
@@ -63,6 +64,6 @@ export const ResendOTP = Email({
         html: corpsHtml(token),
       }),
     });
-    if (!res.ok) throw new Error(`Envoi du code impossible (Resend ${res.status}) : ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) throw new ConvexError(`Envoi du code impossible (Resend ${res.status}) : ${(await res.text()).slice(0, 300)}`);
   },
 });

@@ -1,7 +1,7 @@
 import { query, mutation, type MutationCtx } from "./_generated/server";
 import { Id } from "./_generated/dataModel";
-import { v } from "convex/values";
-import { requireDroit, requireEntiteSiFournie, droitsDuMembre } from "./lib/authz";
+import { v, ConvexError } from "convex/values";
+import { requireDroit, requireEntiteSiFournie, droitsDuMembre, verifierAppartenanceEntite } from "./lib/authz";
 import { atteintEntite } from "./lib/perimetre";
 import { dateDouala, estDansFenetre, finFenetre, prochaineOuverture, pointsPour, pointsDuJour, heureDouala, evaluerFenetre, type Fenetre } from "./lib/fenetre";
 import { lireReglages } from "./parametres";
@@ -131,15 +131,15 @@ export const soumettre = mutation({
     const plusieurs = (await droitsDuMembre(ctx, user))[DROIT_PLUSIEURS]?.faire ?? false;
     const now = new Date();
     const jour = date ?? dateDouala(now);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(jour)) throw new Error("Date au format AAAA-MM-JJ.");
-    if (jour > dateDouala(now)) throw new Error("Impossible de soumettre un compte rendu pour une date future.");
-    if (!contenu.trim()) throw new Error("Le contenu est vide.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(jour)) throw new ConvexError("Date au format AAAA-MM-JJ.");
+    if (jour > dateDouala(now)) throw new ConvexError("Impossible de soumettre un compte rendu pour une date future.");
+    if (!contenu.trim()) throw new ConvexError("Le contenu est vide.");
 
     const duJour = await comptesRendusDuJour(ctx, user._id, jour, entiteEffective);
     // Sans le droit, on remplace le dernier compte rendu de la journée. (Il peut en exister plusieurs
     // si le droit a été retiré depuis : on remplace alors le plus récent plutôt que d'échouer.)
     const existant = plusieurs ? null : duJour[duJour.length - 1] ?? null;
-    if (existant?.statut === "valide") throw new Error("Ce compte rendu a été validé : il n'est plus modifiable.");
+    if (existant?.statut === "valide") throw new ConvexError("Ce compte rendu a été validé : il n'est plus modifiable.");
 
     // evaluerFenetre tranche dispense + fenêtre (celle DU POSTE de l'auteur) en un seul appel.
     const { dispense, horsFenetre: horsCreneauMaintenant } = evaluerFenetre(now, await membreFenetre(ctx, user), await reglageFenetreDe(ctx));
@@ -167,10 +167,10 @@ export const modifier = mutation({
   handler: async (ctx, { compteRenduId, contenu }) => {
     const user = await requireDroit(ctx, "/comptes-rendus");
     const c = await ctx.db.get(compteRenduId);
-    if (!c) throw new Error("Compte rendu introuvable.");
-    if (String(c.auteurId) !== String(user._id)) throw new Error("Vous ne pouvez corriger que vos propres comptes rendus.");
-    if (c.statut === "valide") throw new Error("Ce compte rendu a été validé : il n'est plus modifiable.");
-    if (!contenu.trim()) throw new Error("Le contenu est vide.");
+    if (!c) throw new ConvexError("Compte rendu introuvable.");
+    if (String(c.auteurId) !== String(user._id)) throw new ConvexError("Vous ne pouvez corriger que vos propres comptes rendus.");
+    if (c.statut === "valide") throw new ConvexError("Ce compte rendu a été validé : il n'est plus modifiable.");
+    if (!contenu.trim()) throw new ConvexError("Le contenu est vide.");
     // Un compte rendu renvoyé en brouillon par le superviseur retourne dans sa file de relecture
     // dès qu'il est corrigé — sinon la correction resterait invisible pour lui.
     const statut = c.statut === "brouillon" ? ("en_relecture" as const) : c.statut;
@@ -290,7 +290,8 @@ export const changerStatut = mutation({
   handler: async (ctx, { compteRenduId, statut, commentaire }) => {
     const user = await requireDroit(ctx, "/comptes-rendus", "faire");
     const c = await ctx.db.get(compteRenduId);
-    if (!c) throw new Error("Compte rendu introuvable.");
+    if (!c) throw new ConvexError("Compte rendu introuvable.");
+    await verifierAppartenanceEntite(ctx, c.entiteId);
     const auteur = user.nom ?? user.email;
     let commentaires = c.commentaires ?? [];
     if (commentaire?.trim()) {
@@ -311,6 +312,7 @@ export const changerStatut = mutation({
     });
     if (statut === "valide") {
       await notifier(ctx, {
+        entiteId: c.entiteId,
         type: "cr_valide",
         acteurId: user._id,
         acteurNom: auteur,
@@ -331,9 +333,10 @@ export const ajouterCommentaire = mutation({
   },
   handler: async (ctx, { compteRenduId, texte }) => {
     const user = await requireDroit(ctx, "/comptes-rendus", "faire");
-    if (!texte.trim()) throw new Error("Commentaire vide.");
+    if (!texte.trim()) throw new ConvexError("Commentaire vide.");
     const c = await ctx.db.get(compteRenduId);
-    if (!c) throw new Error("Compte rendu introuvable.");
+    if (!c) throw new ConvexError("Compte rendu introuvable.");
+    await verifierAppartenanceEntite(ctx, c.entiteId);
 
     const auteur = user.nom ?? user.email;
     const nouveau = {
@@ -347,6 +350,7 @@ export const ajouterCommentaire = mutation({
       commentaires: [...existants, nouveau],
     });
     await notifier(ctx, {
+      entiteId: c.entiteId,
       type: "cr_remarque",
       acteurId: user._id,
       acteurNom: auteur,
@@ -375,9 +379,10 @@ export const genererUploadUrlPiece = mutation({
 async function compteRenduModifiable(ctx: MutationCtx, compteRenduId: Id<"comptesRendus">) {
   const user = await requireDroit(ctx, "/comptes-rendus");
   const c = await ctx.db.get(compteRenduId);
-  if (!c) throw new Error("Compte rendu introuvable.");
-  if (String(c.auteurId) !== String(user._id)) throw new Error("Seul l'auteur du compte rendu peut en gérer les pièces jointes.");
-  if (c.statut === "valide") throw new Error("Ce compte rendu a été validé : ses pièces jointes ne sont plus modifiables.");
+  if (!c) throw new ConvexError("Compte rendu introuvable.");
+  await verifierAppartenanceEntite(ctx, c.entiteId);
+  if (String(c.auteurId) !== String(user._id)) throw new ConvexError("Seul l'auteur du compte rendu peut en gérer les pièces jointes.");
+  if (c.statut === "valide") throw new ConvexError("Ce compte rendu a été validé : ses pièces jointes ne sont plus modifiables.");
   return c;
 }
 
@@ -393,11 +398,11 @@ export const ajouterPieceJointe = mutation({
     }
     // La taille et le type viennent du STOCKAGE, pas de l'écran.
     const meta = await ctx.db.system.get(fichierId);
-    if (!meta) throw new Error("Fichier introuvable dans le stockage.");
+    if (!meta) throw new ConvexError("Fichier introuvable dans le stockage.");
     const refus = refusPieceJointe({ nom, taille: meta.size }, (c.piecesJointes ?? []).length);
     if (refus) {
       await ctx.storage.delete(fichierId);
-      throw new Error(refus);
+      throw new ConvexError(refus);
     }
     const piece = { fichierId, nom: nom.trim(), taille: meta.size, typeMime: meta.contentType ?? undefined, ajouteLe: new Date().toISOString() };
     await ctx.db.patch(compteRenduId, { piecesJointes: [...(c.piecesJointes ?? []), piece] });
@@ -410,7 +415,7 @@ export const retirerPieceJointe = mutation({
   handler: async (ctx, { compteRenduId, fichierId }) => {
     const c = await compteRenduModifiable(ctx, compteRenduId);
     const reste = (c.piecesJointes ?? []).filter((p) => p.fichierId !== fichierId);
-    if (reste.length === (c.piecesJointes ?? []).length) throw new Error("Cette pièce n'est pas jointe à ce compte rendu.");
+    if (reste.length === (c.piecesJointes ?? []).length) throw new ConvexError("Cette pièce n'est pas jointe à ce compte rendu.");
     await ctx.db.patch(compteRenduId, { piecesJointes: reste });
     await ctx.storage.delete(fichierId);
   },

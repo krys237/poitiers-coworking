@@ -26,6 +26,7 @@ import { normaliserPoste, type CibleFenetre, type RegleFenetrePoste } from "../.
 import { MODELE_DEFAUT } from "../../convex/lib/courrier";
 import { SOCIETES } from "../../convex/lib/societes";
 import { messageErreur, num } from "@/lib/format";
+import { useMe } from "@/auth/useMe";
 import { cn } from "@/lib/utils";
 import { PageEnTete } from "@/components/app/en-tete";
 import { GrilleTuiles, Tuile } from "@/components/app/tuile";
@@ -104,7 +105,7 @@ const identitesRenseignees = (l: IdentiteSociete[]) =>
 
 export function Parametres() {
   const p = useQuery(api.parametres.get);
-  const me = useQuery(api.users.me);
+  const me = useMe();
   const modeCourrier = useQuery(api.courrier.mode);
   const modeNotifs = useQuery(api.notifications.modeCanaux);
   const dernierEnreg = useQuery(api.journal.liste, { action: "parametres_modification", limite: 1 });

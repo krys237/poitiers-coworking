@@ -18,6 +18,7 @@ import { ArchiveIcon, CalendarRangeIcon, FileCheck2Icon, PrinterIcon, SearchIcon
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useEntite } from "@/app/EntiteActive";
+import { identiteAffichageEntite } from "@/lib/identiteEntite";
 import { fcfa, libellePeriode, num, periodeCourante } from "@/lib/format";
 import { PageEnTete } from "@/components/app/en-tete";
 import { GrilleTuiles, Tuile } from "@/components/app/tuile";
@@ -45,10 +46,11 @@ export function Bulletins() {
   const [params, setParams] = useSearchParams();
   const [periode, setPeriode] = React.useState(params.get("periode") ?? periodeCourante());
   const filtre = params.get("employe");
-  const { entiteId } = useEntite();
+  const { entiteId, entite } = useEntite();
   const entiteIdTyped = entiteId as Id<"entites"> | undefined;
   const paie = useQuery(api.payroll.bulletinsDuMois, entiteIdTyped ? { entiteId: entiteIdTyped, periode } : "skip");
-  const entreprise = useQuery(api.parametres.get);
+  const entrepriseParam = useQuery(api.parametres.get);
+  const entreprise = React.useMemo(() => identiteAffichageEntite(entite, entrepriseParam), [entite, entrepriseParam]);
   const generer = useMutation(api.payroll.genererEtCloturer);
   const pdfBulletins = useAction(api.paiePdf.pdfBulletins);
   const pdfBulletinsEmploye = useAction(api.paiePdf.pdfBulletinsEmploye);
@@ -73,7 +75,7 @@ export function Bulletins() {
   // `?employe=<matricule>` continue de désigner un salarié, d’où la reconnaissance des deux formes.
   const selection = tous.find((b) => b.cle === ouvert || b.matricule === ouvert) ?? tous[0] ?? null;
   const total = (cle: "brut" | "totalRetenues" | "net", src: any[] = tous) => src.reduce((t, b) => t + (b[cle] ?? 0), 0);
-  const nomEntreprise = entreprise?.nom ?? "POITIERS COWORKING";
+  const nomEntreprise = entreprise.nom || "Société";
 
   React.useEffect(() => {
     if (imprimerSeul && filtre === imprimerSeul && aImprimer.length === 1) {
@@ -106,7 +108,7 @@ export function Bulletins() {
             <BoutonPdf
               desactive={!aImprimer.length}
               titre={filtre ? "PDF du bulletin de ce salarié" : "Un seul PDF : tous les bulletins du mois, un par page"}
-              generer={() => pdfBulletins({ periode, employeId: filtre && aImprimer[0] ? aImprimer[0].employeId : undefined })}
+              generer={() => pdfBulletins({ entiteId: entiteIdTyped, periode, employeId: filtre && aImprimer[0] ? aImprimer[0].employeId : undefined })}
             >
               {filtre ? "PDF du bulletin" : `PDF du mois (${tous.length})`}
             </BoutonPdf>
@@ -209,7 +211,7 @@ export function Bulletins() {
                   {filtre === selection.matricule
                     ? <Button variant="outline" size="sm" onClick={() => filtrer(null)} title="Revenir à l'impression de tous les bulletins"><XIcon /> Tous à l'impression</Button>
                     : <Button variant="outline" size="sm" onClick={() => { filtrer(selection.matricule); setImprimerSeul(selection.matricule); }} title="Imprimer uniquement ce bulletin"><PrinterIcon /> Imprimer seul</Button>}
-                  <BoutonPdf titre="Télécharger le PDF de ce bulletin" generer={() => pdfBulletins({ periode, employeId: selection.employeId })}>PDF</BoutonPdf>
+                  <BoutonPdf titre="Télécharger le PDF de ce bulletin" generer={() => pdfBulletins({ entiteId: entiteIdTyped, periode, employeId: selection.employeId })}>PDF</BoutonPdf>
                   <Button
                     variant="outline"
                     size="sm"
@@ -227,7 +229,7 @@ export function Bulletins() {
                 <SelecteurIntervallePeriode debut={intervalle.debut} fin={intervalle.fin} onChange={(debut, fin) => setIntervalle({ debut, fin })} />
                 <BoutonPdf
                   titre="Un seul PDF avec les bulletins de ce salarié sur l'intervalle choisi"
-                  generer={() => pdfBulletinsEmploye({ employeId: selection.employeId, periodes: periodesEntre(intervalle.debut, intervalle.fin) })}
+                  generer={() => pdfBulletinsEmploye({ entiteId: entiteIdTyped, employeId: selection.employeId, periodes: periodesEntre(intervalle.debut, intervalle.fin) })}
                 >
                   Télécharger ({periodesEntre(intervalle.debut, intervalle.fin).length} mois)
                 </BoutonPdf>

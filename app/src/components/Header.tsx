@@ -1,7 +1,8 @@
+import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
-import { useQuery } from "convex/react";
-import { api } from "../../convex/_generated/api";
 import { libellePeriode, periodeCourante } from "@/lib/format";
+import { useMe } from "@/auth/useMe";
+import { useEntite } from "@/app/EntiteActive";
 import {
   Menu,
   Calendar,
@@ -29,6 +30,10 @@ const TITRES_PAGES: Record<string, { titre: string; sousTitre: string }> = {
   "/paie/bulletins": { titre: "Bulletins du mois", sousTitre: "Fiches de paie individuelles" },
   "/paie/courrier": { titre: "Courrier de paie", sousTitre: "Lettres et bulletins imprimables" },
   "/paie/planning": { titre: "Planning des absences", sousTitre: "Congés et indisponibilités" },
+  "/actes": { titre: "Actes RH", sousTitre: "Contrats, attestations et décisions" },
+  "/retenues-medecins": { titre: "Retenue médecins", sousTitre: "Retenues à la source sur honoraires" },
+  "/tickets": { titre: "Tickets", sousTitre: "Dysfonctionnements et demandes internes" },
+  "/paie/dipe": { titre: "DIPE (impôts & CNPS)", sousTitre: "Déclarations mensuelles par déclarant" },
   "/paie/archives": { titre: "Archives de paie", sousTitre: "Historique des clôtures mensuelles" },
   "/audit": { titre: "Audit confidentiel", sousTitre: "Contrôle financier indépendant" },
   "/bareme": { titre: "Barème", sousTitre: "Grille salariale et taux de référence" },
@@ -40,11 +45,16 @@ const TITRES_PAGES: Record<string, { titre: string; sousTitre: string }> = {
 
 export function Header({ onOpenMobileMenu }: { onOpenMobileMenu?: () => void }) {
   const location = useLocation();
-  const me = useQuery(api.users.me);
+  const me = useMe();
+  const { nom } = useEntite();
   const periode = periodeCourante();
 
+  useEffect(() => {
+    document.title = nom ? `${nom} — Gestion & Paie` : "Plateforme de gestion";
+  }, [nom]);
+
   const infoPage = TITRES_PAGES[location.pathname] ?? {
-    titre: "Poitiers Coworking",
+    titre: nom ?? "Plateforme de gestion",
     sousTitre: "Plateforme de gestion",
   };
 

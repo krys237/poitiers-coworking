@@ -44,6 +44,14 @@ export const periodeCourante = () => new Date().toISOString().slice(0, 7);
  * la seule chose utile : ce n'est pas votre saisie, et voici quoi signaler.
  */
 export const messageErreur = (e: unknown) => {
+  if (e && typeof e === "object" && "data" in e) {
+    const d = (e as { data: unknown }).data;
+    if (typeof d === "string" && d.trim()) return d.trim();
+    if (d && typeof d === "object" && "message" in d && typeof (d as { message: unknown }).message === "string") {
+      const msg = (d as { message: string }).message.trim();
+      if (msg) return msg;
+    }
+  }
   const m = e instanceof Error ? e.message : String(e);
 
   // Champ envoyé que le serveur n'attend pas — le cas du 20/11.

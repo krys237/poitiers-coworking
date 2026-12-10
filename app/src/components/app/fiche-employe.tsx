@@ -104,14 +104,17 @@ export function FicheEmploye({
   // renseignés — voir le commentaire de `employes.fiche`.
   const ficheServeur = useQuery(
     api.employes.fiche,
-    !creation && open ? { employeId: employe!.employeId as any } : "skip",
+    !creation && open && entiteActive ? { entiteId: entiteActive as any, employeId: employe!.employeId as any } : "skip",
   );
   const source: EmployeFiche | undefined = ficheServeur ?? employe;
   const [f, setF] = React.useState<Champs>(() => depuis(employe));
 
   // Matricule suggéré (lot 6) : le prochain numéro disponible, pré-rempli mais modifiable — une
   // saisie déjà commencée par la RH ne doit jamais être écrasée par la suggestion qui arrive après.
-  const suggestionMatricule = useQuery(api.employes.prochainMatricule, creation && open ? {} : "skip");
+  const suggestionMatricule = useQuery(
+    api.employes.prochainMatricule,
+    creation && open && entiteActive ? { entiteId: entiteActive as any } : "skip",
+  );
   React.useEffect(() => {
     if (creation && open && suggestionMatricule) {
       setF((cur) => (cur.matricule ? cur : { ...cur, matricule: suggestionMatricule }));

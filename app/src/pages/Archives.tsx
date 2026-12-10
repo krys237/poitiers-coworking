@@ -17,6 +17,7 @@ import { ArchiveIcon, DownloadIcon, EyeIcon, FileCheck2Icon, FileDownIcon, Searc
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useEntite } from "@/app/EntiteActive";
+import { identiteAffichageEntite } from "@/lib/identiteEntite";
 import { BulletinCard } from "../components/BulletinCard";
 import { libellePeriode, num } from "@/lib/format";
 import { PageEnTete } from "@/components/app/en-tete";
@@ -36,10 +37,11 @@ const fmtDate = (s?: string) => (s ? new Date(s).toLocaleDateString("fr-FR") : "
 const sansAccents = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 export function Archives() {
-  const { entiteId } = useEntite();
+  const { entiteId, entite } = useEntite();
   const entiteIdTyped = entiteId as Id<"entites"> | undefined;
   const mois = useQuery(api.archives.liste, entiteIdTyped ? { entiteId: entiteIdTyped } : "skip");
-  const entreprise = useQuery(api.parametres.get);
+  const entrepriseParam = useQuery(api.parametres.get);
+  const entreprise = React.useMemo(() => identiteAffichageEntite(entite, entrepriseParam), [entite, entrepriseParam]);
   const archiver = useAction(api.paiePdf.archiverPdfs);
   const lignesVisibles = useLignesVisibles("archives", 15);
   const [ouvert, setOuvert] = React.useState<string | null>(null);
@@ -156,7 +158,7 @@ export function Archives() {
                       titre={`Générer ${moisOuvert.nombre - moisOuvert.pdfs} PDF pour ${libellePeriode(moisOuvert.periode)} ?`}
                       consequence={`Chaque bulletin figé sans PDF sera rendu (lettre + bulletin) et archivé dans le stockage. Les ${moisOuvert.pdfs} PDF déjà présents ne sont pas refaits. Aucun envoi n'est déclenché.`}
                       confirmer="Générer"
-                      onConfirmer={() => archiver({ periode: moisOuvert.periode })}
+                      onConfirmer={() => archiver({ entiteId: entiteIdTyped, periode: moisOuvert.periode })}
                       succes={(r: any) => `${libellePeriode(moisOuvert.periode)} : ${r.generes} PDF généré(s), ${r.dejaPresents} déjà archivé(s) (${Math.round(r.octets / 1024)} Ko)`}
                     />
                   )}

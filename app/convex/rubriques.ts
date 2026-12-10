@@ -6,8 +6,9 @@
 // exactement comme il résout son barème.
 
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
-import { requireDroit } from "./lib/authz";
+import { v, ConvexError } from "convex/values";
+import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
+import { Id } from "./_generated/dataModel";
 import { journaliser } from "./lib/journal";
 import { RUBRIQUES_DEFAUT, rubriquesApplicables, validerRubriques } from "./lib/rubriques";
 import type { Rubrique } from "./lib/rubriques";
@@ -28,9 +29,17 @@ const rubriqueV = v.object({
   ),
 });
 
-/** Les rubriques applicables à une période, pour le moteur. Repli : le catalogue par défaut. */
-export async function rubriquesPourPeriode(ctx: QueryCtx, periode: string): Promise<Rubrique[]> {
-  const versions = await ctx.db.query("rubriquesPaie").withIndex("by_effective").collect();
+/** Les rubriques applicables à une période, pour le moteur. Repli : versions globales ou catalogue par défaut. */
+export async function rubriquesPourPeriode(ctx: QueryCtx, periode: string, entiteId?: Id<"entites">): Promise<Rubrique[]> {
+  let versions = entiteId
+    ? await ctx.db
+        .query("rubriquesPaie")
+        .withIndex("by_entite_effectiveFrom", (q) => q.eq("entiteId", entiteId))
+        .collect()
+    : await ctx.db.query("rubriquesPaie").withIndex("by_effective").collect();
+  if (entiteId && versions.length === 0) {
+    versions = (await ctx.db.query("rubriquesPaie").withIndex("by_effective").collect()).filter((x) => !x.entiteId);
+  }
   return rubriquesApplicables(
     versions.map((x) => ({ effectiveFrom: x.effectiveFrom, rubriques: x.rubriques as Rubrique[] })),
     periode,
@@ -39,10 +48,16 @@ export async function rubriquesPourPeriode(ctx: QueryCtx, periode: string): Prom
 
 /** Toutes les versions, la plus récente d'abord. */
 export const liste = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { entiteId: v.optional(v.id("entites")) },
+  handler: async (ctx, { entiteId }) => {
     await requireDroit(ctx, "/bareme");
-    const versions = await ctx.db.query("rubriquesPaie").withIndex("by_effective").collect();
+    await requireEntiteSiFournie(ctx, entiteId);
+    const versions = entiteId
+      ? await ctx.db
+          .query("rubriquesPaie")
+          .withIndex("by_entite_effectiveFrom", (q) => q.eq("entiteId", entiteId))
+          .collect()
+      : await ctx.db.query("rubriquesPaie").withIndex("by_effective").collect();
     versions.sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
     return {
       versions,
@@ -54,10 +69,11 @@ export const liste = query({
 
 /** Le catalogue effectivement appliqué à une période, avec la matrice rubrique × assiette. */
 export const pourPeriode = query({
-  args: { periode: v.string() },
-  handler: async (ctx, { periode }) => {
+  args: { entiteId: v.optional(v.id("entites")), periode: v.string() },
+  handler: async (ctx, { entiteId, periode }) => {
     await requireDroit(ctx, "/bareme");
-    const rubriques = await rubriquesPourPeriode(ctx, periode);
+    await requireEntiteSiFournie(ctx, entiteId);
+    const rubriques = await rubriquesPourPeriode(ctx, periode, entiteId);
     return {
       periode,
       rubriques,
@@ -82,26 +98,34 @@ export const pourPeriode = query({
  */
 export const upsert = mutation({
   args: {
+    entiteId: v.optional(v.id("entites")),
     effectiveFrom: v.string(),
     source: v.string(),
     rubriques: v.optional(v.array(rubriqueV)),
   },
-  handler: async (ctx, { effectiveFrom, source, rubriques }) => {
+  handler: async (ctx, { entiteId, effectiveFrom, source, rubriques }) => {
     const me = await requireDroit(ctx, "/bareme", "faire");
+    await requireEntiteSiFournie(ctx, entiteId);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom))
-      throw new Error("Date d'effet au format AAAA-MM-JJ.");
+      throw new ConvexError("Date d'effet au format AAAA-MM-JJ.");
 
     const liste = (rubriques ?? RUBRIQUES_DEFAUT) as Rubrique[];
     const erreurs = validerRubriques(liste);
-    if (erreurs.length) throw new Error(erreurs.join(" "));
+    if (erreurs.length) throw new ConvexError(erreurs.join(" "));
 
-    const existante = (await ctx.db.query("rubriquesPaie").withIndex("by_effective").collect()).find(
-      (x) => x.effectiveFrom === effectiveFrom,
-    );
+    const existante = entiteId
+      ? await ctx.db
+          .query("rubriquesPaie")
+          .withIndex("by_entite_effectiveFrom", (q) => q.eq("entiteId", entiteId).eq("effectiveFrom", effectiveFrom))
+          .first()
+      : (await ctx.db.query("rubriquesPaie").withIndex("by_effective").collect()).find(
+          (x) => !x.entiteId && x.effectiveFrom === effectiveFrom,
+        );
     if (existante) await ctx.db.patch(existante._id, { rubriques: liste, source });
-    else await ctx.db.insert("rubriquesPaie", { effectiveFrom, source, rubriques: liste });
+    else await ctx.db.insert("rubriquesPaie", { entiteId, effectiveFrom, source, rubriques: liste });
 
     await journaliser(ctx, {
+      entiteId,
       auteurId: me._id,
       auteurNom: me.name ?? me.email,
       action: "bareme_version",

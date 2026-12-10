@@ -20,6 +20,7 @@ import * as React from "react";
 import { useMutation, useQuery } from "convex/react";
 import { BookOpenCheckIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { api } from "../../convex/_generated/api";
+import { useMe } from "@/auth/useMe";
 import { libellePeriode, num, pct, periodeCourante } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageEnTete } from "@/components/app/en-tete";
@@ -95,7 +96,7 @@ const aujourdHui = () => new Date().toISOString().slice(0, 10);
 
 export function Bareme() {
   const [periode, setPeriode] = React.useState(periodeCourante());
-  const me = useQuery(api.users.me);
+  const me = useMe();
   const applicable = useQuery(api.bareme.pourPeriode, { periode }) as Version | null | undefined;
   const versions = useQuery(api.bareme.liste) as Version[] | undefined;
   const controle = useQuery(api.bareme.dernierControle);

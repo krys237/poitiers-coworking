@@ -17,6 +17,8 @@ import { useQuery } from "convex/react";
 import { Link } from "react-router-dom";
 import { CalendarClockIcon, TriangleAlertIcon } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
+import { useEntite } from "@/app/EntiteActive";
 import { cn } from "@/lib/utils";
 import { Flag } from "@/components/ui/flag";
 import {
@@ -38,7 +40,8 @@ const VARIANTE: Record<string, "renseigne" | "a-renseigner" | "verrou"> = {
 const libelle = (m: Record<string, string>, cle: string) => m[cle] ?? cle;
 
 export function EcheancesContrats() {
-  const vue = useQuery(api.employes.echeancesContrats, {});
+  const { entiteId } = useEntite();
+  const vue = useQuery(api.employes.echeancesContrats, entiteId ? { entiteId: entiteId as Id<"entites"> } : "skip");
   const [ouvertManuel, setOuvertManuel] = React.useState<boolean | null>(null);
 
   const r = vue?.resume;

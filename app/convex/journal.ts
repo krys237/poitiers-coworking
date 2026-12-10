@@ -1,6 +1,6 @@
 import { query, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
-import { requireDroit, requireUnDesDroits } from "./lib/authz";
+import { requireDroit, requireEntiteSiFournie, requireUnDesDroits } from "./lib/authz";
 import { ACTIONS, LIBELLE_ACTION } from "./lib/journal";
 
 const jours = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
@@ -8,12 +8,29 @@ const jours = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
 // Derniers événements (DG), filtrables par action et par date de début (ISO) ; 500 au plus.
 export const liste = query({
   args: { action: v.optional(v.string()), depuis: v.optional(v.string()), limite: v.optional(v.number()), entiteId: v.optional(v.id("entites")) },
-  handler: async (ctx, { action, depuis, limite }) => {
+  handler: async (ctx, { action, depuis, limite, entiteId }) => {
     await requireUnDesDroits(ctx, ["/journal", "/parametres"]);
+    await requireEntiteSiFournie(ctx, entiteId);
     const n = Math.min(500, limite ?? 200);
-    const rows = action
-      ? await ctx.db.query("journalActivite").withIndex("by_action", (q) => (depuis ? q.eq("action", action).gte("date", depuis) : q.eq("action", action))).order("desc").take(n)
-      : await ctx.db.query("journalActivite").withIndex("by_date", (q) => (depuis ? q.gte("date", depuis) : q)).order("desc").take(n);
+    const rows = entiteId
+      ? action
+        ? await ctx.db
+            .query("journalActivite")
+            .withIndex("by_entite_action_date", (q) =>
+              depuis ? q.eq("entiteId", entiteId).eq("action", action).gte("date", depuis) : q.eq("entiteId", entiteId).eq("action", action),
+            )
+            .order("desc")
+            .take(n)
+        : await ctx.db
+            .query("journalActivite")
+            .withIndex("by_entite_date", (q) =>
+              depuis ? q.eq("entiteId", entiteId).gte("date", depuis) : q.eq("entiteId", entiteId),
+            )
+            .order("desc")
+            .take(n)
+      : action
+        ? await ctx.db.query("journalActivite").withIndex("by_action", (q) => (depuis ? q.eq("action", action).gte("date", depuis) : q.eq("action", action))).order("desc").take(n)
+        : await ctx.db.query("journalActivite").withIndex("by_date", (q) => (depuis ? q.gte("date", depuis) : q)).order("desc").take(n);
     return rows.map((r) => ({ ...r, actionLibelle: LIBELLE_ACTION[r.action] ?? r.action }));
   },
 });
@@ -28,7 +45,7 @@ export const actions = query({
 
 // Écriture depuis les HTTP actions et les actions planifiées (pas d'auth : interne).
 export const ecrire = internalMutation({
-  args: { auteurId: v.optional(v.id("users")), auteurNom: v.optional(v.string()), action: v.string(), cible: v.optional(v.string()), detail: v.optional(v.string()), statut: v.optional(v.number()), ip: v.optional(v.string()) },
+  args: { entiteId: v.optional(v.id("entites")), auteurId: v.optional(v.id("users")), auteurNom: v.optional(v.string()), action: v.string(), cible: v.optional(v.string()), detail: v.optional(v.string()), statut: v.optional(v.number()), ip: v.optional(v.string()) },
   handler: async (ctx, e) => { await ctx.db.insert("journalActivite", { date: new Date().toISOString(), ...e }); },
 });
 

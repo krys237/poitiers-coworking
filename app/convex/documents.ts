@@ -1,5 +1,5 @@
 import { query, mutation, internalQuery, internalMutation, QueryCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { getCurrentUser, requireDroit, requireEntite, requireEntiteSiFournie, droitsDuMembre, lireConfidentiel } from "./lib/authz";
 import { atteintEntite, type AccesEntite } from "./lib/perimetre";
 import { canView, canDownload, NIVEAU, LIBELLE, Role } from "./rbac";
@@ -51,11 +51,11 @@ export const deposer = mutation({
     await requireEntiteSiFournie(ctx, a.entiteId);
     for (const id of a.destinataires ?? []) {
       const u = await ctx.db.get(id);
-      if (!u || !u.isActive || u.enAttente) throw new Error("Un destinataire choisi n'est pas un membre actif.");
+      if (!u || !u.isActive || u.enAttente) throw new ConvexError("Un destinataire choisi n'est pas un membre actif.");
     }
     if (a.destinataires && !a.destinataires.length) a.destinataires = undefined;
-    if (!a.titre.trim()) throw new Error("Titre requis.");
-    if (a.confidentiel && !(await droitsDuMembre(ctx, me))["/documents/confidentiels"].faire) throw new Error("Vous n'avez pas le droit de déposer un document confidentiel.");
+    if (!a.titre.trim()) throw new ConvexError("Titre requis.");
+    if (a.confidentiel && !(await droitsDuMembre(ctx, me))["/documents/confidentiels"].faire) throw new ConvexError("Vous n'avez pas le droit de déposer un document confidentiel.");
     const id = await ctx.db.insert("documents", {
       ...a, titre: a.titre.trim(), codeAcces: a.codeAcces?.trim() || undefined,
       uploadedBy: me._id, deposeLe: new Date().toISOString(),
@@ -63,6 +63,7 @@ export const deposer = mutation({
     if (a.destinataires?.length) {
       const auteur = me.nom ?? me.email;
       await notifier(ctx, {
+        entiteId: a.entiteId,
         type: "document_adresse",
         acteurId: me._id,
         acteurNom: auteur,
@@ -82,10 +83,15 @@ export const liste = query({
   handler: async (ctx, { entiteId, recherche, categorie }) => {
     const me = await requireDroit(ctx, "/documents");
     await requireEntiteSiFournie(ctx, entiteId);
-    // Index `by_entite_*` non confirmé sur `documents` dans cette vague (cf. COMPTE-RENDU.md) : branche non filtrée conservée.
     const role = me.role as Role;
     const conf = await lireConfidentiel(ctx, me);
-    const tous = await ctx.db.query("documents").collect();
+    const tous = entiteId
+      ? await ctx.db
+          .query("documents")
+          .withIndex("by_entite_deposeLe", (q) => q.eq("entiteId", entiteId))
+          .order("desc")
+          .collect()
+      : await ctx.db.query("documents").collect();
     const q = (recherche ?? "").trim().toLowerCase();
     const visibles = tous.filter((d) => peutVoir(d, me, conf));
     const users = new Map<string, string>();
@@ -113,14 +119,14 @@ export const obtenirUrl = mutation({
   handler: async (ctx, { documentId, code }) => {
     const me = await requireDroit(ctx, "/documents");
     const d = await ctx.db.get(documentId);
-    if (!d) throw new Error("Document introuvable.");
+    if (!d) throw new ConvexError("Document introuvable.");
     await requirePerimetreDuDocument(ctx, d);
     const conf = await lireConfidentiel(ctx, me);
-    if (!peutVoir(d, me, conf)) throw new Error("Document introuvable.");
-    if (!peutTelecharger(d, me, conf)) throw new Error("Téléchargement réservé à un niveau supérieur.");
-    if (d.codeAcces && d.codeAcces !== (code ?? "").trim()) throw new Error("Code d'accès incorrect.");
+    if (!peutVoir(d, me, conf)) throw new ConvexError("Document introuvable.");
+    if (!peutTelecharger(d, me, conf)) throw new ConvexError("Téléchargement réservé à un niveau supérieur.");
+    if (d.codeAcces && d.codeAcces !== (code ?? "").trim()) throw new ConvexError("Code d'accès incorrect.");
     const url = await ctx.storage.getUrl(d.fichierId);
-    if (!url) throw new Error("Fichier indisponible.");
+    if (!url) throw new ConvexError("Fichier indisponible.");
     return { url, nomFichier: d.nomFichier };
   },
 });
@@ -132,12 +138,12 @@ export const apercuUrl = mutation({
   handler: async (ctx, { documentId, code }) => {
     const me = await requireDroit(ctx, "/documents");
     const d = await ctx.db.get(documentId);
-    if (!d) throw new Error("Document introuvable.");
+    if (!d) throw new ConvexError("Document introuvable.");
     await requirePerimetreDuDocument(ctx, d);
-    if (!peutVoir(d, me, await lireConfidentiel(ctx, me))) throw new Error("Document introuvable.");
-    if (d.codeAcces && d.codeAcces !== (code ?? "").trim()) throw new Error("Code d'accès incorrect.");
+    if (!peutVoir(d, me, await lireConfidentiel(ctx, me))) throw new ConvexError("Document introuvable.");
+    if (d.codeAcces && d.codeAcces !== (code ?? "").trim()) throw new ConvexError("Code d'accès incorrect.");
     const url = await ctx.storage.getUrl(d.fichierId);
-    if (!url) throw new Error("Fichier indisponible.");
+    if (!url) throw new ConvexError("Fichier indisponible.");
     return { url, nomFichier: d.nomFichier, typeMime: d.typeMime, titre: d.titre };
   },
 });
@@ -149,7 +155,7 @@ export const supprimer = mutation({
     const d = await ctx.db.get(documentId);
     if (!d) return;
     await requirePerimetreDuDocument(ctx, d);
-    if (d.uploadedBy !== me._id && NIVEAU[me.role as Role] < 7) throw new Error("Seul le déposant ou le DG peut supprimer.");
+    if (d.uploadedBy !== me._id && NIVEAU[me.role as Role] < 7) throw new ConvexError("Seul le déposant ou le DG peut supprimer.");
     await ctx.storage.delete(d.fichierId);
     await ctx.db.delete(documentId);
   },
@@ -180,7 +186,10 @@ export const controleAccesFichier = internalQuery({
   handler: async (ctx, { fichierId }) => {
     const me = await requireDroit(ctx, "/documents");
     const doc = await ctx.db.query("documents").withIndex("by_fichier", (q) => q.eq("fichierId", fichierId)).first();
-    if (doc && !peutVoir(doc, me, await lireConfidentiel(ctx, me))) throw new Error("Accès refusé : ce document ne vous est pas visible.");
+    if (doc) {
+      await requirePerimetreDuDocument(ctx, doc);
+      if (!peutVoir(doc, me, await lireConfidentiel(ctx, me))) throw new ConvexError("Accès refusé : ce document ne vous est pas visible.");
+    }
     return { userId: me._id };
   },
 });

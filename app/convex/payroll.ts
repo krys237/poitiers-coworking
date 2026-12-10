@@ -1,6 +1,6 @@
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
-import { requireDroit, requireEntiteSiFournie, requireUnDesDroits } from "./lib/authz";
+import { v, ConvexError } from "convex/values";
+import { requireDroit, requireEntiteSiFournie, requireUnDesDroits, verifierAppartenanceEntite } from "./lib/authz";
 import { journaliser } from "./lib/journal";
 import { bulletinsPourPeriode } from "./lib/calculBulletins";
 import { cleCouple, pourSociete, societePrincipale, SOCIETES } from "./lib/societes";
@@ -37,12 +37,12 @@ export const genererEtCloturer = mutation({
     const user = await requireDroit(ctx, "/paie/bulletins", "faire");
     await requireEntiteSiFournie(ctx, entiteId);
     const dejaClos = entiteId
-      ? await ctx.db.query("cloturesPaie").withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteId).eq("periode", periode)).unique()
-      : await ctx.db.query("cloturesPaie").withIndex("by_periode", (q) => q.eq("periode", periode)).unique();
-    if (dejaClos) throw new Error("Ce mois est déjà clôturé.");
+      ? await ctx.db.query("cloturesPaie").withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteId).eq("periode", periode)).first()
+      : await ctx.db.query("cloturesPaie").withIndex("by_periode", (q) => q.eq("periode", periode)).first();
+    if (dejaClos) throw new ConvexError("Ce mois est déjà clôturé.");
     const r = await bulletinsPourPeriode(ctx, periode, entiteId);
-    if (!entiteId && r.cloture) throw new Error("Ce mois est déjà clôturé.");
-    if (!r.baremeId) throw new Error(r.erreur ?? "Aucun barème applicable à cette période.");
+    if (!entiteId && r.cloture) throw new ConvexError("Ce mois est déjà clôturé.");
+    if (!r.baremeId) throw new ConvexError(r.erreur ?? "Aucun barème applicable à cette période.");
 
     const genereLe = new Date().toISOString();
     for (const b of r.bulletins) {
@@ -54,10 +54,10 @@ export const genererEtCloturer = mutation({
       });
     }
     await ctx.db.insert("cloturesPaie", { entiteId, periode, closedBy: user._id, closedAt: genereLe, baremeId: r.baremeId });
-    await journaliser(ctx, { auteurId: user._id, auteurNom: user.nom ?? user.email, action: "cloture_paie", cible: periode, detail: `${r.bulletins.length} bulletin(s) figé(s)` });
+    await journaliser(ctx, { entiteId, auteurId: user._id, auteurNom: user.nom ?? user.email, action: "cloture_paie", cible: periode, detail: `${r.bulletins.length} bulletin(s) figé(s)` });
     // Réglage « PDF à la clôture » : les bulletins figés sont rendus et archivés dans la foulée.
     const pdfAuto = (await lireReglages(ctx)).pdfAutoCloture;
-    if (pdfAuto) await ctx.scheduler.runAfter(0, internal.paiePdf.archiverPdfsPlanifie, { periode });
+    if (pdfAuto) await ctx.scheduler.runAfter(0, internal.paiePdf.archiverPdfsPlanifie, { entiteId, periode });
     return { periode, bulletins: r.bulletins.length, pdfPlanifies: pdfAuto };
   },
 });
@@ -157,29 +157,30 @@ export const saisirMois = mutation({
     await requireDroit(ctx, "/paie/saisie", "faire");
     await requireEntiteSiFournie(ctx, entiteId);
     const clos = entiteId
-      ? await ctx.db.query("cloturesPaie").withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteId).eq("periode", periode)).unique()
-      : await ctx.db.query("cloturesPaie").withIndex("by_periode", (q) => q.eq("periode", periode)).unique();
-    if (clos) throw new Error(`Le mois ${periode} est clôturé : saisie en lecture seule.`);
+      ? await ctx.db.query("cloturesPaie").withIndex("by_entite_periode", (q) => q.eq("entiteId", entiteId).eq("periode", periode)).first()
+      : await ctx.db.query("cloturesPaie").withIndex("by_periode", (q) => q.eq("periode", periode)).first();
+    if (clos) throw new ConvexError(`Le mois ${periode} est clôturé : saisie en lecture seule.`);
     // Bornes de saisie : une case de tableau n'a pas de garde-fou, le serveur en a un.
-    if (valeurs.joursTravailles < 0 || valeurs.joursTravailles > 31) throw new Error("Jours travaillés : entre 0 et 31.");
-    if (valeurs.mutuellePct < 0 || valeurs.mutuellePct > 100) throw new Error("Mutuelle : pourcentage entre 0 et 100.");
+    if (valeurs.joursTravailles < 0 || valeurs.joursTravailles > 31) throw new ConvexError("Jours travaillés : entre 0 et 31.");
+    if (valeurs.mutuellePct < 0 || valeurs.mutuellePct > 100) throw new ConvexError("Mutuelle : pourcentage entre 0 et 100.");
     const plafond = (await lireReglages(ctx)).plafondSaisie;
     for (const [k, x] of Object.entries(valeurs)) {
-      if (typeof x !== "number" || !Number.isFinite(x)) throw new Error(`Valeur invalide pour ${k}.`);
-      if (x < 0) throw new Error(`Montant négatif interdit (${k}).`);
-      if (k !== "joursTravailles" && k !== "mutuellePct" && k !== "absencesJours" && x > plafond) throw new Error(`Montant invraisemblable pour ${k} (> ${plafond.toLocaleString("fr-FR")} FCFA — plafond réglable dans Paramètres).`);
+      if (typeof x !== "number" || !Number.isFinite(x)) throw new ConvexError(`Valeur invalide pour ${k}.`);
+      if (x < 0) throw new ConvexError(`Montant négatif interdit (${k}).`);
+      if (k !== "joursTravailles" && k !== "mutuellePct" && k !== "absencesJours" && x > plafond) throw new ConvexError(`Montant invraisemblable pour ${k} (> ${plafond.toLocaleString("fr-FR")} FCFA — plafond réglable dans Paramètres).`);
     }
     const employe = await ctx.db.get(employeId);
-    if (!employe) throw new Error("Fiche employé introuvable.");
+    if (!employe) throw new ConvexError("Fiche employé introuvable.");
+    await verifierAppartenanceEntite(ctx, employe.entiteId, entiteId);
     const lignes = await ctx.db.query("rattachements").withIndex("by_employe", (q) => q.eq("employeId", employeId)).collect();
     const principale = societePrincipale(employe, lignes);
     const societe = societeDemandee ?? principale;
-    if (!SOCIETES.includes(societe)) throw new Error("Société inconnue.");
+    if (!SOCIETES.includes(societe)) throw new ConvexError("Société inconnue.");
     // La société doit effectivement rémunérer cet employé : sinon la saisie produirait un bulletin
     // chez un employeur qui ne l'emploie pas.
     const actives = lignes.filter((l) => l.actif).map((l) => l.societe);
     if (actives.length && !actives.includes(societe)) {
-      throw new Error(`${employe.nom} n'est pas rattaché à ${societe} : ajoutez le rattachement dans l'écran Employés.`);
+      throw new ConvexError(`${employe.nom} n'est pas rattaché à ${societe} : ajoutez le rattachement dans l'écran Employés.`);
     }
 
     // Toutes les saisies du couple (employé, mois), société comprise ou non : `pourSociete` retrouve

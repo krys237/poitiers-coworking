@@ -5,6 +5,7 @@
 import { query } from "./_generated/server";
 import { v } from "convex/values";
 import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
+import { identiteEntite } from "./lib/tenant";
 import { bulletinsPourPeriode } from "./lib/calculBulletins";
 import {
   declarantPourSociete, grouperParSociete, ligneDipe, recapitulatifDipe,
@@ -75,8 +76,8 @@ export const etat = query({
     await requireEntiteSiFournie(ctx, entiteId);
 
     const r = await bulletinsPourPeriode(ctx, periode, entiteId);
-    const rubriques = await rubriquesPourPeriode(ctx, periode);
-    const parametres = await ctx.db.query("parametresEntreprise").first();
+    const rubriques = await rubriquesPourPeriode(ctx, periode, entiteId);
+    const entreprise = await identiteEntite(ctx, entiteId);
 
     const lignes: LigneDipe[] = [];
     let reconstituees = 0;
@@ -123,8 +124,8 @@ export const etat = query({
     const declarants = SOCIETES.map((s) => {
       const d = parSociete.find((x) => x.societe === s);
       return {
-        ...declarantPourSociete(s, parametres?.societes, {
-          nom: parametres?.nom, adresse: parametres?.adresse, niu: parametres?.niu, numeroCnps: parametres?.numeroCnps,
+        ...declarantPourSociete(s, entreprise.societes, {
+          nom: entreprise.nom, adresse: entreprise.adresse, niu: entreprise.niu, numeroCnps: entreprise.numeroCnps,
         }),
         effectif: d?.lignes.length ?? 0,
         masseBrute: d?.recapitulatif.masseBrute ?? 0,
@@ -144,10 +145,10 @@ export const etat = query({
       cloture: r.cloture,
       erreur: r.erreur ?? null,
       entreprise: {
-        nom: parametres?.nom ?? "",
-        adresse: parametres?.adresse ?? "",
-        niu: parametres?.niu ?? "",
-        numeroCnps: parametres?.numeroCnps ?? "",
+        nom: entreprise.nom ?? "",
+        adresse: entreprise.adresse ?? "",
+        niu: entreprise.niu ?? "",
+        numeroCnps: entreprise.numeroCnps ?? "",
       },
       rubriques,
       // Société déclarante retenue (absente = vue consolidée des trois, qui ne se dépose pas).

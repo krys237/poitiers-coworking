@@ -1,6 +1,6 @@
 import { query, mutation, internalMutation } from "./_generated/server";
-import { v } from "convex/values";
-import { requireDroit, requireEntiteSiFournie, requireUnDesDroits } from "./lib/authz";
+import { v, ConvexError } from "convex/values";
+import { requireDroit, requireEntiteSiFournie, requireUnDesDroits, verifierAppartenanceEntite } from "./lib/authz";
 import { lireReglages } from "./parametres";
 import { normaliserTelephone, erreurTelephone, avecIndicatif } from "./lib/telephone";
 import { erreurRattachement, rattachementsEffectifs, type Societe } from "./lib/societes";
@@ -32,7 +32,7 @@ function numeroWhatsapp(brut: string | undefined): string | undefined {
   if (!brut || !brut.trim()) return undefined;
   const complet = avecIndicatif(brut);
   const err = erreurTelephone(complet);
-  if (err) throw new Error(`WhatsApp : ${err}`);
+  if (err) throw new ConvexError(`WhatsApp : ${err}`);
   return normaliserTelephone(complet)!;
 }
 
@@ -69,11 +69,13 @@ export const liste = query({
  * sans porter le droit `/employes`.
  */
 export const fiche = query({
-  args: { employeId: v.id("employes") },
-  handler: async (ctx, { employeId }) => {
+  args: { entiteId: v.optional(v.id("entites")), employeId: v.id("employes") },
+  handler: async (ctx, { entiteId, employeId }) => {
     await requireUnDesDroits(ctx, ["/employes", "/paie/saisie", "/paie/planning", "/paie/bulletins"]);
+    await requireEntiteSiFournie(ctx, entiteId);
     const e = await ctx.db.get(employeId);
     if (!e) return null;
+    await verifierAppartenanceEntite(ctx, e.entiteId, entiteId);
     return {
       employeId: String(e._id), matricule: e.matricule, nom: e.nom,
       fonction: e.fonction, adresse: e.adresse, cnps: e.cnps, niu: e.niu,
@@ -130,14 +132,14 @@ export const creer = mutation({
     await requireEntiteSiFournie(ctx, args.entiteId);
     // Le matricule identifie la fiche dans sa société : unique par société (deux sociétés peuvent porter le même).
     const matricule = args.matricule.trim().toUpperCase();
-    if (!matricule) throw new Error("Matricule requis.");
+    if (!matricule) throw new ConvexError("Matricule requis.");
     const doublon = args.entiteId
       ? await ctx.db
           .query("employes")
           .withIndex("by_entite_matricule", (q) => q.eq("entiteId", args.entiteId).eq("matricule", matricule))
           .first()
       : await ctx.db.query("employes").withIndex("by_matricule", (q) => q.eq("matricule", matricule)).first();
-    if (doublon) throw new Error(`Le matricule ${matricule} existe déjà : ${doublon.nom}${doublon.actif ? "" : " (fiche désactivée)"}.`);
+    if (doublon) throw new ConvexError(`Le matricule ${matricule} existe déjà : ${doublon.nom}${doublon.actif ? "" : " (fiche désactivée)"}.`);
     const reglages = await lireReglages(ctx);
 
     // Les rattachements sont contrôlés AVANT l'insertion de la fiche : la mutation étant
@@ -147,7 +149,7 @@ export const creer = mutation({
     const dejaVues: { societe: Societe; rattachementId?: string }[] = [];
     for (const r of aCreer) {
       const erreur = erreurRattachement(r, dejaVues);
-      if (erreur) throw new Error(erreur);
+      if (erreur) throw new ConvexError(erreur);
       dejaVues.push({ societe: r.societe });
     }
 
@@ -206,6 +208,9 @@ export const modifier = mutation({
   },
   handler: async (ctx, { employeId, ...patch }) => {
     await requireDroit(ctx, "/employes", "faire");
+    const e = await ctx.db.get(employeId);
+    if (!e) throw new ConvexError("Fiche employé introuvable.");
+    await verifierAppartenanceEntite(ctx, e.entiteId);
     const { whatsapp, ...reste } = patch;
     const propre: Record<string, unknown> = Object.fromEntries(Object.entries(reste).filter(([, val]) => val !== undefined));
     if (whatsapp !== undefined) propre.whatsapp = numeroWhatsapp(whatsapp);
@@ -219,7 +224,7 @@ export const modifier = mutation({
     if (principal) {
       if (patch.societe !== undefined && patch.societe !== principal.societe) {
         if (lignes.some((l) => l.societe === patch.societe && l._id !== principal._id)) {
-          throw new Error(`${patch.societe} est déjà rattachée à cet employé : retirez d'abord ce rattachement.`);
+          throw new ConvexError(`${patch.societe} est déjà rattachée à cet employé : retirez d'abord ce rattachement.`);
         }
         await ctx.db.patch(principal._id, { societe: patch.societe });
       }
@@ -402,8 +407,10 @@ export const rattachements = query({
   handler: async (ctx, { entiteId, employeId }) => {
     await requireUnDesDroits(ctx, ["/employes", "/paie/saisie", "/paie/bulletins", "/paie/dipe"]);
     await requireEntiteSiFournie(ctx, entiteId);
+    const empCible = employeId ? await ctx.db.get(employeId) : null;
+    if (empCible) await verifierAppartenanceEntite(ctx, empCible.entiteId, entiteId);
     const employes = employeId
-      ? [await ctx.db.get(employeId)].filter((e): e is NonNullable<typeof e> => !!e)
+      ? (empCible ? [empCible] : [])
       : entiteId
         ? await ctx.db.query("employes").withIndex("by_entite_matricule", (q) => q.eq("entiteId", entiteId)).collect()
         : await ctx.db.query("employes").collect();
@@ -448,7 +455,8 @@ export const ajouterRattachement = mutation({
     await requireDroit(ctx, "/employes", "faire");
     await requireEntiteSiFournie(ctx, entiteId);
     const employe = await ctx.db.get(employeId);
-    if (!employe) throw new Error("Fiche employé introuvable.");
+    if (!employe) throw new ConvexError("Fiche employé introuvable.");
+    await verifierAppartenanceEntite(ctx, employe.entiteId, entiteId);
     const entiteEffective = entiteId ?? employe.entiteId;
 
     const lignes = await ctx.db.query("rattachements").withIndex("by_employe", (q) => q.eq("employeId", employeId)).collect();
@@ -456,7 +464,7 @@ export const ajouterRattachement = mutation({
       { societe, ...champs },
       lignes.map((l) => ({ societe: l.societe, rattachementId: String(l._id) })),
     );
-    if (erreur) throw new Error(erreur);
+    if (erreur) throw new ConvexError(erreur);
 
     // Rattacher une société à un employé qui n'en a aucune d'enregistrée : on matérialise d'abord
     // celle de la fiche, sinon elle disparaîtrait de la paie dès la première ligne explicite.
@@ -489,18 +497,20 @@ export const modifierRattachement = mutation({
   handler: async (ctx, { rattachementId, ...patch }) => {
     await requireDroit(ctx, "/employes", "faire");
     const ligne = await ctx.db.get(rattachementId);
-    if (!ligne) throw new Error("Rattachement introuvable.");
+    if (!ligne) throw new ConvexError("Rattachement introuvable.");
+    const employe = await ctx.db.get(ligne.employeId);
+    await verifierAppartenanceEntite(ctx, ligne.entiteId ?? employe?.entiteId);
     const lignes = await ctx.db.query("rattachements").withIndex("by_employe", (q) => q.eq("employeId", ligne.employeId)).collect();
     const erreur = erreurRattachement(
       { societe: patch.societe ?? ligne.societe, salaireBase: patch.salaireBase, joursBase: patch.joursBase, dateDebut: patch.dateDebut, dateFin: patch.dateFin },
       lignes.map((l) => ({ societe: l.societe, rattachementId: String(l._id) })),
       String(rattachementId),
     );
-    if (erreur) throw new Error(erreur);
+    if (erreur) throw new ConvexError(erreur);
     // Le rattachement principal ne se désactive pas : il porte l'identité de la fiche. Pour sortir
     // un salarié de l'effectif, on retire la FICHE (« Retirer de l'effectif »), ce qui retire tout.
     if (ligne.principal && patch.actif === false) {
-      throw new Error("La société porteuse de la fiche ne se désactive pas ici : retirez l'employé de l'effectif, ou changez sa société sur la fiche.");
+      throw new ConvexError("La société porteuse de la fiche ne se désactive pas ici : retirez l'employé de l'effectif, ou changez sa société sur la fiche.");
     }
     await ctx.db.patch(rattachementId, nettoyer(patch));
 
@@ -525,7 +535,9 @@ export const supprimerRattachement = mutation({
     await requireDroit(ctx, "/employes", "faire");
     const ligne = await ctx.db.get(rattachementId);
     if (!ligne) return { supprime: false, desactive: false };
-    if (ligne.principal) throw new Error("La société porteuse de la fiche ne se retire pas : changez-la sur la fiche de l'employé.");
+    const employe = await ctx.db.get(ligne.employeId);
+    await verifierAppartenanceEntite(ctx, ligne.entiteId ?? employe?.entiteId);
+    if (ligne.principal) throw new ConvexError("La société porteuse de la fiche ne se retire pas : changez-la sur la fiche de l'employé.");
     const figes = await ctx.db.query("bulletins").withIndex("by_employe_periode", (q) => q.eq("employeId", ligne.employeId)).collect();
     if (figes.some((b) => b.societe === ligne.societe)) {
       await ctx.db.patch(rattachementId, { actif: false, dateFin: ligne.dateFin ?? new Date().toISOString().slice(0, 10) });
@@ -639,7 +651,9 @@ export const echeancesContrats = query({
     const employes = entiteId
       ? await ctx.db.query("employes").withIndex("by_entite_matricule", (q) => q.eq("entiteId", entiteId)).collect()
       : await ctx.db.query("employes").collect();
-    const services = await ctx.db.query("services").collect();
+    const services = entiteId
+      ? await ctx.db.query("services").withIndex("by_entite_ordre", (q) => q.eq("entiteId", entiteId)).collect()
+      : await ctx.db.query("services").collect();
     const nomService = new Map(services.map((x) => [String(x._id), x.nom]));
 
     const suivis = employes.filter((e) => aSuivre({ contrat: e.contrat, dateFin: e.dateFin, actif: e.actif }));

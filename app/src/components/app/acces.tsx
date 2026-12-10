@@ -1,9 +1,8 @@
 import * as React from "react";
-import { useQuery } from "convex/react";
 import { LockIcon } from "lucide-react";
-import { api } from "../../../convex/_generated/api";
 import { type Role } from "../../../convex/rbac";
 import { EtatVide } from "@/components/app/etat-vide";
+import { useMe } from "@/auth/useMe";
 
 /**
  * Controle d'acces cote interface.
@@ -19,7 +18,7 @@ import { EtatVide } from "@/components/app/etat-vide";
 
 /** Identite du membre connecte, avec role et niveau normalises. */
 export function useMoi() {
-  const moi = useQuery(api.users.me);
+  const moi = useMe();
   return {
     moi,
     chargement: moi === undefined,

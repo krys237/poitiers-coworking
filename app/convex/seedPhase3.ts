@@ -1,4 +1,5 @@
 // Phase 3 — données de démo : membres, commandes, interventions, comptes rendus, caisse, primes (idempotent).
+import { ConvexError } from "convex/values";
 import { query, mutation } from "./_generated/server";
 import { DEV_TOKEN, requireLevel } from "./lib/authz";
 import { dateDouala, instantDouala, estJourOuvrable } from "./lib/fenetre";
@@ -42,7 +43,7 @@ export const phase3 = mutation({
     await requireLevel(ctx, 8);
     const r = { membres: 0, commandes: 0, interventions: 0, comptesRendus: 0, caisse: 0, primes: 0, ignores: 0 };
     const dev = await ctx.db.query("users").withIndex("by_token", (q) => q.eq("tokenIdentifier", DEV_TOKEN)).unique();
-    if (!dev) throw new Error("Initialisez d'abord les données de base (membre dev).");
+    if (!dev) throw new ConvexError("Initialisez d'abord les données de base (membre dev).");
 
     const ids: Record<string, any> = {};
     for (const m of MEMBRES_DEMO) {

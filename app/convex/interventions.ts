@@ -1,6 +1,6 @@
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
-import { requireDroit, requireEntiteSiFournie, droitsDuMembre } from "./lib/authz";
+import { v, ConvexError } from "convex/values";
+import { requireDroit, requireEntite, requireEntiteSiFournie, droitsDuMembre, verifierAppartenanceEntite } from "./lib/authz";
 import { prochaineReference } from "./lib/scopeEntite";
 import { dateDouala } from "./lib/fenetre";
 import { Doc } from "./_generated/dataModel";
@@ -25,8 +25,9 @@ async function perimetre(ctx: QueryCtx | MutationCtx) {
 async function interventionVisible(ctx: QueryCtx | MutationCtx, id: Doc<"interventions">["_id"]) {
   const p = await perimetre(ctx);
   const i = await ctx.db.get(id);
-  if (!i) throw new Error("Intervention introuvable.");
-  if (!p.visible(i)) throw new Error("Accès refusé : cette demande n'est pas la vôtre.");
+  if (!i) throw new ConvexError("Intervention introuvable.");
+  await verifierAppartenanceEntite(ctx, i.entiteId);
+  if (!p.visible(i)) throw new ConvexError("Accès refusé : cette demande n'est pas la vôtre.");
   return { ...p, intervention: i };
 }
 
@@ -52,11 +53,14 @@ export const liste = query({
 });
 
 export const detail = query({
-  args: { interventionId: v.id("interventions") },
-  handler: async (ctx, { interventionId }) => {
+  args: { entiteId: v.optional(v.id("entites")), interventionId: v.id("interventions") },
+  handler: async (ctx, { entiteId, interventionId }) => {
     const { visible } = await perimetre(ctx);
+    await requireEntiteSiFournie(ctx, entiteId);
     const i = await ctx.db.get(interventionId);
     if (!i || !visible(i)) return null;
+    if (entiteId && i.entiteId && String(i.entiteId) !== String(entiteId)) return null;
+    if (i.entiteId) await requireEntite(ctx, i.entiteId);
     const photosUrls: string[] = [];
     for (const p of i.photos) { const u = await ctx.storage.getUrl(p); if (u) photosUrls.push(u); }
     const validePar = i.validePar ? await ctx.db.get(i.validePar) : null;
@@ -79,7 +83,7 @@ export const creer = mutation({
   handler: async (ctx, a) => {
     const user = await requireDroit(ctx, "/interventions");
     await requireEntiteSiFournie(ctx, a.entiteId);
-    if (!a.titre.trim()) throw new Error("Titre requis.");
+    if (!a.titre.trim()) throw new ConvexError("Titre requis.");
     // Décision du 13/10/2026 : la date de demande est le jour du dépôt (heure de Douala), jamais saisie.
     const dateDemande = dateDouala();
     const lignes = (a.lignes ?? []).map((l) => ({ ...l, produit: l.produit.trim() })).filter((l) => l.produit && l.quantite > 0);
@@ -97,6 +101,7 @@ export const creer = mutation({
     });
     const auteur = user.nom ?? user.email;
     await notifier(ctx, {
+      entiteId: a.entiteId,
       type: "intervention_creee",
       acteurId: user._id,
       acteurNom: auteur,
@@ -125,13 +130,14 @@ export const changerStatut = mutation({
   handler: async (ctx, { interventionId, statut, commentaire }) => {
     const user = await requireDroit(ctx, "/interventions", "faire");
     const { intervention: i } = await interventionVisible(ctx, interventionId); // on n'arbitre pas ce qu'on ne voit pas
-    if (!TRANSITIONS[i.statut].includes(statut)) throw new Error(`Transition ${i.statut} → ${statut} non autorisée.`);
-    if (statut === "rejetee" && !commentaire?.trim()) throw new Error("Un motif de rejet est requis.");
+    if (!TRANSITIONS[i.statut].includes(statut)) throw new ConvexError(`Transition ${i.statut} → ${statut} non autorisée.`);
+    if (statut === "rejetee" && !commentaire?.trim()) throw new ConvexError("Un motif de rejet est requis.");
     const maintenant = new Date().toISOString();
     const auteur = user.nom ?? user.email;
     const commentaires = commentaire?.trim() ? [...i.commentaires, { auteur, texte: commentaire.trim(), date: maintenant }] : i.commentaires;
     await ctx.db.patch(interventionId, { statut, commentaires, validePar: user._id, valideLe: maintenant });
     await notifier(ctx, {
+      entiteId: i.entiteId,
       type: statut === "cloturee" ? "intervention_cloturee" : "intervention_arbitree",
       acteurId: user._id,
       acteurNom: auteur,
@@ -153,6 +159,7 @@ export const commenter = mutation({
     const auteur = user.nom ?? user.email;
     await ctx.db.patch(interventionId, { commentaires: [...i.commentaires, { auteur, texte: texte.trim(), date: new Date().toISOString() }] });
     await notifier(ctx, {
+      entiteId: i.entiteId,
       type: "intervention_commentaire",
       acteurId: user._id,
       acteurNom: auteur,

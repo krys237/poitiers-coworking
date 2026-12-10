@@ -10,6 +10,7 @@ export const LIBELLE_ACTION: Record<string, string> = Object.fromEntries(ACTIONS
 export { FAMILLES, FAMILLE_ACTION, type FamilleJournal } from "./journalFamilles";
 
 export interface Evenement {
+  entiteId?: Id<"entites">;
   auteurId?: Id<"users">; auteurNom?: string; action: ActionJournal;
   cible?: string; detail?: string; statut?: number; ip?: string;
 }

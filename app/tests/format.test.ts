@@ -49,6 +49,14 @@ const metierMultiligne = new Error("Uncaught ConvexError: Le mois 2026-10 est cl
 check("erreur métier ConvexError reconnue aussi",
   messageErreur(metierMultiligne) === "Le mois 2026-10 est clôturé : journée immuable.");
 
+check("ConvexError instance prod avec .data chaîne",
+  messageErreur({ data: "Ce numéro est déjà attribué à MOUNCHILI YAYA.", message: "Server Error" }) ===
+    "Ce numéro est déjà attribué à MOUNCHILI YAYA.");
+
+check("ConvexError instance prod avec .data.message",
+  messageErreur({ data: { message: "Accès refusé." }, message: "Server Error" }) ===
+    "Accès refusé.");
+
 // --- Erreur serveur sans message : donner la référence plutôt que rien ---
 const m5 = messageErreur(new Error("[CONVEX Q(users:liste)] [Request ID: fa0e097e] Server Error"));
 check("erreur serveur opaque : la référence de requête est donnée", m5.includes("fa0e097e"), m5);

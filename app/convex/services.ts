@@ -3,9 +3,10 @@
 
 import { query, mutation, internalMutation, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { v } from "convex/values";
-import { requireDroit, requireUnDesDroits , requireEntiteSiFournie} from "./lib/authz";
+import { v, ConvexError } from "convex/values";
+import { requireDroit, requireUnDesDroits, requireEntiteSiFournie, verifierAppartenanceEntite } from "./lib/authz";
 import { couleurServiceParDefaut, PALETTE_SERVICES } from "./lib/planningAnnuel";
+import { atteintEntite } from "./lib/perimetre";
 
 /**
  * Les services tels qu'ils figurent dans son classeur, dans l'ordre de première apparition —
@@ -106,12 +107,35 @@ export async function chefsDuMembre(
  * Le poste sert à départager deux homonymes ; il est déjà visible partout où l'on voit un membre.
  */
 export const membresAssignables = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { entiteId: v.optional(v.id("entites")) },
+  handler: async (ctx, { entiteId }) => {
     await requireUnDesDroits(ctx, ["/paie/planning", "/employes"]);
+    await requireEntiteSiFournie(ctx, entiteId);
     const membres = await ctx.db.query("users").collect();
-    return membres
-      .filter((m) => m.isActive)
+    let actifs = membres.filter((m) => m.isActive);
+    if (entiteId) {
+      const [entites, acces] = await Promise.all([
+        ctx.db.query("entites").collect(),
+        ctx.db.query("accesEntites").collect(),
+      ]);
+      const entitesBrutes = entites.map((e) => ({ entiteId: String(e._id), nom: e.nom, actif: e.actif, ordre: e.ordre }));
+      const accesParMembre = new Map<string, { entiteId: string; role?: string; droitsPerso?: any[]; actif: boolean }[]>();
+      for (const a of acces) {
+        const cle = String(a.membreId);
+        const arr = accesParMembre.get(cle) ?? [];
+        arr.push({ entiteId: String(a.entiteId), role: a.role, droitsPerso: a.droitsPerso, actif: a.actif });
+        accesParMembre.set(cle, arr);
+      }
+      actifs = actifs.filter((m) =>
+        atteintEntite(
+          { role: m.role as any, entitePrincipaleId: m.entitePrincipaleId ? String(m.entitePrincipaleId) : undefined },
+          accesParMembre.get(String(m._id)) ?? [],
+          entitesBrutes,
+          String(entiteId),
+        ),
+      );
+    }
+    return actifs
       .map((m) => ({ _id: m._id, nom: m.nom ?? m.email, poste: m.poste ?? "" }))
       .sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
   },
@@ -191,8 +215,8 @@ export const enregistrer = mutation({
     await requireDroit(ctx, "/paie/planning", "faire");
     await requireEntiteSiFournie(ctx, entiteId);
     const propre = normaliser(nom);
-    if (!propre) throw new Error("Le nom du service est obligatoire.");
-    if (couleur && !HEX.test(couleur)) throw new Error("Couleur attendue au format #rrggbb.");
+    if (!propre) throw new ConvexError("Le nom du service est obligatoire.");
+    if (couleur && !HEX.test(couleur)) throw new ConvexError("Couleur attendue au format #rrggbb.");
 
     // L'homonymie se juge DANS la société : deux sociétés peuvent chacune avoir un « LABORATOIRE ».
     const voisins = entiteId
@@ -201,24 +225,25 @@ export const enregistrer = mutation({
     const homonyme = voisins.find(
       (s) => normaliser(s.nom) === propre && s._id !== id,
     );
-    if (homonyme) throw new Error(`Le service « ${homonyme.nom} » existe déjà.`);
+    if (homonyme) throw new ConvexError(`Le service « ${homonyme.nom} » existe déjà.`);
 
     // Un ou deux chefs, pas davantage : au-delà, « le chef du service » ne désigne plus personne
     // et le routage des comptes rendus n'a plus de destinataire unique. Le doublon est refusé
     // plutôt que dédupliqué en silence — deux fois la même personne est une erreur de saisie.
     if (chefs !== undefined) {
-      if (chefs.length > 2) throw new Error("Un service compte au plus deux chefs.");
-      if (new Set(chefs).size !== chefs.length) throw new Error("Le même membre est désigné deux fois comme chef.");
+      if (chefs.length > 2) throw new ConvexError("Un service compte au plus deux chefs.");
+      if (new Set(chefs).size !== chefs.length) throw new ConvexError("Le même membre est désigné deux fois comme chef.");
       for (const c of chefs) {
         const membre = await ctx.db.get(c);
-        if (!membre) throw new Error("Membre introuvable parmi les chefs désignés.");
-        if (!membre.isActive) throw new Error(`${membre.nom ?? membre.email} est désactivé : il ne peut pas être chef de service.`);
+        if (!membre) throw new ConvexError("Membre introuvable parmi les chefs désignés.");
+        if (!membre.isActive) throw new ConvexError(`${membre.nom ?? membre.email} est désactivé : il ne peut pas être chef de service.`);
       }
     }
 
     if (id) {
       const s = await ctx.db.get(id);
-      if (!s) throw new Error("Service introuvable.");
+      if (!s) throw new ConvexError("Service introuvable.");
+      await verifierAppartenanceEntite(ctx, s.entiteId, entiteId);
       await ctx.db.patch(id, {
         nom: propre,
         couleur: couleur ?? s.couleur,
@@ -227,8 +252,7 @@ export const enregistrer = mutation({
       });
       return { id, cree: false };
     }
-    const tous = await ctx.db.query("services").collect();
-    const ordre = tous.reduce((m, s) => Math.max(m, s.ordre), -1) + 1;
+    const ordre = voisins.reduce((m, s) => Math.max(m, s.ordre), -1) + 1;
     const nouveau = await ctx.db.insert("services", { entiteId,
       nom: propre,
       couleur: couleur ?? couleurServiceParDefaut(ordre),
@@ -248,12 +272,15 @@ export const supprimer = mutation({
   args: { id: v.id("services") },
   handler: async (ctx, { id }) => {
     await requireDroit(ctx, "/paie/planning", "faire");
+    const s = await ctx.db.get(id);
+    if (!s) return;
+    await verifierAppartenanceEntite(ctx, s.entiteId);
     const rattaches = await ctx.db
       .query("employes")
       .withIndex("by_service", (q) => q.eq("serviceId", id))
       .collect();
     if (rattaches.length)
-      throw new Error(
+      throw new ConvexError(
         `${rattaches.length} employé(s) sont rattachés à ce service : réaffectez-les d'abord.`,
       );
     await ctx.db.delete(id);

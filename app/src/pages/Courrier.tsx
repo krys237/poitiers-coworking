@@ -131,7 +131,7 @@ export function Courrier() {
   const lancerEnvoi = async () => {
     setEnvoiEnCours(true);
     try {
-      const r = await envoyer({ periode, cles: selectionnees.map((l) => String(l.bulletin.cle)), canaux: [...canaux], routageParFiche });
+      const r = await envoyer({ entiteId: entiteIdTyped, periode, cles: selectionnees.map((l) => String(l.bulletin.cle)), canaux: [...canaux], routageParFiche });
       // Une simulation ne doit jamais passer pour un envoi : on le dit en toutes lettres.
       const simulation = r.simules ? ` — ${r.simules} simulé(s) : RIEN n'est parti pour ceux-là (clé absente du déploiement ou interrupteur fermé)` : "";
       return `${r.envoyes} réellement envoyé(s), ${r.echecs} échec(s) sur ${r.total}${simulation} · PDF : ${Math.round(r.pdfOctets / 1024)} Ko`;

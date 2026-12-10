@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
+import { useEntite } from "@/app/EntiteActive";
+import { messageErreur } from "@/lib/format";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +24,7 @@ export function ModalFournisseur({
   onFournisseurCree,
   categorieInitiale,
 }: ModalFournisseurProps) {
+  const { entiteId } = useEntite();
   const creer = useMutation(api.fournisseurs.creer);
   const [nom, setNom] = useState("");
   const [telephone, setTelephone] = useState("");
@@ -57,6 +61,7 @@ export function ModalFournisseur({
     setChargement(true);
     try {
       const id = await creer({
+        entiteId: entiteId ? (entiteId as Id<"entites">) : undefined,
         nom: nom.trim(),
         telephone: telephone.trim(),
         ville: ville.trim() || undefined,
@@ -69,7 +74,7 @@ export function ModalFournisseur({
       reinitialiser();
       onClose();
     } catch (err: any) {
-      toast.error(err?.message || "Erreur lors de la création du fournisseur.");
+      toast.error(messageErreur(err) || "Erreur lors de la création du fournisseur.");
     } finally {
       setChargement(false);
     }

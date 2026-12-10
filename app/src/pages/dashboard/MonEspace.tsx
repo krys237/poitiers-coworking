@@ -11,6 +11,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "convex/react";
 import { ClipboardCheckIcon, FileTextIcon, FolderOpenIcon, UserRoundIcon, WrenchIcon } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
 import { fcfa, libellePeriode } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Tuile } from "@/components/app/tuile";
@@ -28,16 +29,17 @@ const INTERVENTION: Record<string, { label: string; variant: FlagVariant }> = {
   rejetee: { label: "Rejetée", variant: "verrou" },
 };
 
-export function MonEspace({ droits, periode, cr }: {
+export function MonEspace({ droits, entiteId, periode, cr }: {
   droits: Droits;
+  entiteId?: Id<"entites">;
   periode: string;
   /** `comptesRendus.monEspace`, déjà chargé par le tableau de bord. */
   cr: { score: number; aujourdHui: unknown; historique: Historique } | undefined;
 }) {
   const voit = (m: string) => !!droits[m]?.voir;
-  const interventions = useQuery(api.interventions.liste, voit("/interventions") ? {} : "skip");
-  const documents = useQuery(api.documents.liste, voit("/documents") ? {} : "skip");
-  const bulletins = useQuery(api.mesBulletins.liste, voit("/mes-bulletins") ? {} : "skip");
+  const interventions = useQuery(api.interventions.liste, entiteId && voit("/interventions") ? { entiteId } : "skip");
+  const documents = useQuery(api.documents.liste, entiteId && voit("/documents") ? { entiteId } : "skip");
+  const bulletins = useQuery(api.mesBulletins.liste, entiteId && voit("/mes-bulletins") ? {} : "skip");
 
   const il7j = new Date(Date.now() - 7 * 86400e3).toISOString();
   const docs = documents?.documents ?? [];

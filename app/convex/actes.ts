@@ -8,9 +8,10 @@
 // sans nous. `lib/actes.MODELES_DEFAUT` ne sert qu'à l'amorçage.
 
 import { query, mutation, internalMutation } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import type { Id } from "./_generated/dataModel";
-import { requireDroit, requireEntiteSiFournie } from "./lib/authz";
+import { requireDroit, requireEntiteSiFournie, verifierAppartenanceEntite } from "./lib/authz";
+import { identiteEntite } from "./lib/tenant";
 import { bulletinsPourPeriode } from "./lib/calculBulletins";
 import { salaireDeBase } from "./lib/paie";
 import { identitePourSociete, societePrincipale } from "./lib/societes";
@@ -54,7 +55,7 @@ export const initialiserModeles = mutation({
     for (const m of MODELES_DEFAUT) {
       if (deja.has(m.code)) continue;
       const erreurs = validerModele(m);
-      if (erreurs.length) throw new Error(`Modèle ${m.code} incohérent : ${erreurs.join(" ")}`);
+      if (erreurs.length) throw new ConvexError(`Modèle ${m.code} incohérent : ${erreurs.join(" ")}`);
       await ctx.db.insert("modelesActes", versLigne(m));
       ajoutes++;
     }
@@ -113,7 +114,7 @@ async function modeleDe(ctx: any, code: string): Promise<ModeleActe> {
   const enBase = await ctx.db.query("modelesActes").withIndex("by_code", (q: any) => q.eq("code", code)).unique();
   if (enBase) return enBase as ModeleActe;
   const defaut = MODELES_DEFAUT.find((m) => m.code === code);
-  if (!defaut) throw new Error(`Modèle d'acte inconnu : ${code}`);
+  if (!defaut) throw new ConvexError(`Modèle d'acte inconnu : ${code}`);
   return defaut;
 }
 
@@ -140,23 +141,26 @@ export const preparer = query({
     await requireDroit(ctx, "/employes");
     await requireEntiteSiFournie(ctx, entiteId);
     const modele = await modeleDe(ctx, code);
-    const parametres = await ctx.db.query("parametresEntreprise").first();
     const employe = employeId ? await ctx.db.get(employeId) : null;
+    if (employe) await verifierAppartenanceEntite(ctx, employe.entiteId, entiteId);
+    const entiteScope = entiteId ?? employe?.entiteId;
+    const entreprise = await identiteEntite(ctx, entiteScope);
+    const parametres = await ctx.db.query("parametresEntreprise").first();
 
     // L'identité juridique vient de la SOCIÉTÉ ÉMETTRICE, pas de l'entreprise en bloc : SESAME,
     // SOFINA et SGC sont des personnes morales distinctes, et un contrat signé par l'une ne peut
     // pas porter le numéro de registre du commerce d'une autre. Chaque champ non renseigné sur la
-    // société reprend celui de l'entreprise, et le repli est signalé.
+    // société reprend celui de l'entité active, et le repli est signalé.
     let emettrice = societe as string | undefined;
     if (!emettrice && employe) {
       const lignes = await ctx.db.query("rattachements")
         .withIndex("by_employe", (q) => q.eq("employeId", employe._id)).collect();
       emettrice = societePrincipale(employe as any, lignes as any);
     }
-    const identite = identitePourSociete(emettrice ?? "", parametres?.societes, {
-      nom: parametres?.nom, adresse: parametres?.adresse, niu: parametres?.niu,
-      numeroCnps: parametres?.numeroCnps, dirigeant: parametres?.dirigeant,
-      registreCommerce: parametres?.registreCommerce,
+    const identite = identitePourSociete(emettrice ?? "", entreprise.societes, {
+      nom: entreprise.nom, adresse: entreprise.adresse, niu: entreprise.niu,
+      numeroCnps: entreprise.numeroCnps, dirigeant: entreprise.dirigeant,
+      registreCommerce: entreprise.registreCommerce,
     });
 
     // Le bulletin n'est chargé que si un champ en dépend : inutile de calculer tout un mois
@@ -165,7 +169,7 @@ export const preparer = query({
     let bulletin: any = null;
     let avertissement: string | null = null;
     if (besoinBulletin && employe && periode) {
-      const r = await bulletinsPourPeriode(ctx, periode);
+      const r = await bulletinsPourPeriode(ctx, periode, entiteScope);
       bulletin = r.bulletins.find((b) => String(b.employeId) === String(employeId)) ?? null;
       if (!bulletin) avertissement = `Aucun bulletin pour ${periode} : les montants restent à saisir.`;
     } else if (besoinBulletin && !periode) {
@@ -232,7 +236,7 @@ export const preparer = query({
     // RH peut remplacer. Calculée pour aujourd'hui ; si elle n'y touche pas, `generer` la
     // recalcule à la délivrance, avec la date de l'acte.
     if (modele.formatReference)
-      valeurs.reference = await referenceProposee(ctx, modele.formatReference, aujourdHui(), entiteId);
+      valeurs.reference = await referenceProposee(ctx, modele.formatReference, aujourdHui(), entiteScope);
 
     // Un contrat sans numéro de registre du commerce sort avec des pointillés à la place de
     // l'identification légale de l'employeur. Ça se dit AVANT la délivrance, pas après.
@@ -290,7 +294,7 @@ export const generer = mutation({
       const saisie = normaliserReference(valeurs.reference);
       if (saisie) {
         if (referenceDejaPrise(await referencesDeLaSerie(ctx, modele.formatReference, entiteId), saisie))
-          throw new Error(`La référence ${saisie} est déjà portée par un acte délivré. Choisissez-en une autre, ou annulez d'abord l'acte qui la porte.`);
+          throw new ConvexError(`La référence ${saisie} est déjà portée par un acte délivré. Choisissez-en une autre, ou annulez d'abord l'acte qui la porte.`);
         reference = saisie;
       } else {
         reference = await referenceProposee(ctx, modele.formatReference, date, entiteId);
@@ -300,11 +304,13 @@ export const generer = mutation({
 
     const manquants = champsManquants(modele, completes);
     if (manquants.length)
-      throw new Error(`Champs obligatoires non renseignés : ${manquants.map((c) => c.libelle).join(", ")}.`);
+      throw new ConvexError(`Champs obligatoires non renseignés : ${manquants.map((c) => c.libelle).join(", ")}.`);
 
     const employe = employeId ? await ctx.db.get(employeId) : null;
+    if (employe) await verifierAppartenanceEntite(ctx, employe.entiteId, entiteId);
+    const entiteScope = entiteId ?? employe?.entiteId;
     const id = await ctx.db.insert("actes", {
-      entiteId: entiteId ?? employe?.entiteId,
+      entiteId: entiteScope,
       modeleCode: code,
       employeId: employeId ?? undefined,
       nomBeneficiaire: completes.nom || employe?.nom || "—",
@@ -326,11 +332,18 @@ export const historique = query({
   handler: async (ctx, { entiteId, employeId, limite }) => {
     await requireDroit(ctx, "/employes");
     await requireEntiteSiFournie(ctx, entiteId);
-    const lignes = employeId
+    if (employeId) {
+      const emp = await ctx.db.get(employeId);
+      if (emp) await verifierAppartenanceEntite(ctx, emp.entiteId, entiteId);
+    }
+    const lignesBrutes = employeId
       ? await ctx.db.query("actes").withIndex("by_employe", (q) => q.eq("employeId", employeId)).collect()
       : entiteId
         ? await ctx.db.query("actes").withIndex("by_entite_date", (q) => q.eq("entiteId", entiteId)).order("desc").take(limite ?? 100)
         : await ctx.db.query("actes").withIndex("by_date").order("desc").take(limite ?? 100);
+    const lignes = entiteId
+      ? lignesBrutes.filter((a) => !a.entiteId || String(a.entiteId) === String(entiteId))
+      : lignesBrutes;
     lignes.sort((a, b) => b.genereLe.localeCompare(a.genereLe));
     const libelles = new Map(MODELES_DEFAUT.map((m) => [m.code, m.libelle]));
     for (const m of await ctx.db.query("modelesActes").collect()) libelles.set(m.code, m.libelle);
@@ -351,10 +364,11 @@ export const annuler = mutation({
   args: { id: v.id("actes"), motif: v.string() },
   handler: async (ctx, { id, motif }) => {
     await requireDroit(ctx, "/employes", "faire");
-    if (!motif.trim()) throw new Error("Un motif d'annulation est obligatoire.");
+    if (!motif.trim()) throw new ConvexError("Un motif d'annulation est obligatoire.");
     const a = await ctx.db.get(id);
-    if (!a) throw new Error("Acte introuvable.");
-    if (a.annuleLe) throw new Error("Cet acte est déjà annulé.");
+    if (!a) throw new ConvexError("Acte introuvable.");
+    await verifierAppartenanceEntite(ctx, a.entiteId);
+    if (a.annuleLe) throw new ConvexError("Cet acte est déjà annulé.");
     await ctx.db.patch(id, { annuleLe: new Date().toISOString(), annuleMotif: motif.trim() });
   },
 });
@@ -365,7 +379,8 @@ export const pourPdf = query({
   handler: async (ctx, { id }) => {
     await requireDroit(ctx, "/employes");
     const a = await ctx.db.get(id);
-    if (!a) throw new Error("Acte introuvable.");
+    if (!a) throw new ConvexError("Acte introuvable.");
+    await verifierAppartenanceEntite(ctx, a.entiteId);
     const enBase = await ctx.db.query("modelesActes").withIndex("by_code", (q) => q.eq("code", a.modeleCode)).unique();
     const libelle =
       enBase?.libelle ?? MODELES_DEFAUT.find((m) => m.code === a.modeleCode)?.libelle ?? a.modeleCode;
@@ -419,7 +434,7 @@ export const mettreAJourModelesPresence = internalMutation({
       compteRendu.push(`${nonAffilie.code} déjà présent.`);
     } else {
       const erreurs = validerModele(nonAffilie);
-      if (erreurs.length) throw new Error(`Modèle ${nonAffilie.code} incohérent : ${erreurs.join(" ")}`);
+      if (erreurs.length) throw new ConvexError(`Modèle ${nonAffilie.code} incohérent : ${erreurs.join(" ")}`);
       await ctx.db.insert("modelesActes", versLigne(nonAffilie));
       compteRendu.push(`${nonAffilie.code} ajouté.`);
     }
@@ -446,9 +461,9 @@ export const ajouterModelesDu0812 = internalMutation({
     for (const code of MODELES_DU_08_12) {
       if (deja.has(code)) { compteRendu.push(`${code} déjà présent.`); continue; }
       const m = MODELES_DEFAUT.find((x) => x.code === code);
-      if (!m) throw new Error(`Modèle ${code} absent du catalogue du code.`);
+      if (!m) throw new ConvexError(`Modèle ${code} absent du catalogue du code.`);
       const erreurs = validerModele(m);
-      if (erreurs.length) throw new Error(`Modèle ${code} incohérent : ${erreurs.join(" ")}`);
+      if (erreurs.length) throw new ConvexError(`Modèle ${code} incohérent : ${erreurs.join(" ")}`);
       await ctx.db.insert("modelesActes", versLigne(m));
       compteRendu.push(`${code} ajouté.`);
     }

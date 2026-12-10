@@ -1,6 +1,6 @@
 import { query, mutation, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { requireDroit } from "./lib/authz";
 import { journaliser } from "./lib/journal";
 import { BAREME_DEFAUT, CORRECTIONS_R2, correctionsR2Manquantes, validerTranches } from "./lib/paie";
@@ -66,17 +66,17 @@ export const upsert = mutation({
   args: { effectiveFrom: v.string(), valeurs: v.optional(valeursV), source: v.string() },
   handler: async (ctx, { effectiveFrom, valeurs, source }) => {
     const me = await requireDroit(ctx, "/bareme", "faire");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) throw new Error("Date d'effet au format AAAA-MM-JJ.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) throw new ConvexError("Date d'effet au format AAAA-MM-JJ.");
     const b = valeurs ?? BAREME_DEFAUT;
     const tranches = [...b.irppBrackets];
-    if (!tranches.length || tranches[tranches.length - 1].jusqua !== null) throw new Error("La dernière tranche IRPP doit être ouverte (plafond vide).");
+    if (!tranches.length || tranches[tranches.length - 1].jusqua !== null) throw new ConvexError("La dernière tranche IRPP doit être ouverte (plafond vide).");
     // Les forfaits sont lus par `baremeInf`, qui renvoie la PREMIÈRE tranche satisfaite : un
     // seuil mal ordonné masquerait silencieusement les suivantes.
     const erreurs = [
       ...(b.tdlBareme?.length ? validerTranches(b.tdlBareme, "TDL") : []),
       ...(b.ravBareme?.length ? validerTranches(b.ravBareme, "RAV") : []),
     ];
-    if (erreurs.length) throw new Error(erreurs.join(" "));
+    if (erreurs.length) throw new ConvexError(erreurs.join(" "));
     const id = await ctx.db.insert("baremes", {
       effectiveFrom, plafondCnps: b.plafondCnps, tauxPvidSal: b.tauxPvidSal, tauxPvidPat: b.tauxPvidPat, tauxPf: b.tauxPf, tauxAtmp: b.tauxAtmp,
       tauxCfcSal: b.tauxCfcSal, tauxCfcPat: b.tauxCfcPat, tauxFne: b.tauxFne, abattementIrppPct: b.abattementIrppPct, tauxCac: b.tauxCac,

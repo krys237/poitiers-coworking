@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { X, Printer, Building2, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useEntite } from "@/app/EntiteActive";
 import { fcfa } from "@/lib/format";
 import logoPolyclinique from "@/assets/logo-polyclinique.png";
 
@@ -36,8 +37,15 @@ interface ModalProformaProps {
 
 export function ModalProforma({ ouverte, onFermer, commande }: ModalProformaProps) {
   const contenuRef = useRef<HTMLDivElement>(null);
+  const { entite, code } = useEntite();
 
   if (!ouverte || !commande) return null;
+
+  const estPoitiers = !code || code.trim().toLowerCase() === "poitiers";
+  const nomSociete = entite?.raisonSociale || entite?.nom || (estPoitiers ? "Polyclinique de Poitiers" : "Société");
+  const adresseSociete = entite?.adresse ?? (estPoitiers ? "BP 1254 Yaoundé — République du Cameroun" : undefined);
+  const telSociete = entite?.telephone ?? (estPoitiers ? "(+237) 222 00 00 00" : undefined);
+  const logoSrc = entite?.logoUrl ? entite.logoUrl : (estPoitiers ? logoPolyclinique : null);
 
   const proformaNumero = commande.proformaRef || `PRO-${commande.reference}`;
   const dateFormatee = commande.date
@@ -91,26 +99,36 @@ export function ModalProforma({ ouverte, onFermer, commande }: ModalProformaProp
           </div>
         </div>
 
-        {/* Corps de la Feuille Proforma / Bon officiel Polyclinique */}
+        {/* Corps de la Feuille Proforma / Bon officiel */}
         <div ref={contenuRef} className="p-8 sm:p-12 space-y-6 text-slate-800 bg-white print:p-8">
           {/* En-tête institutionnel */}
           <div className="flex items-start justify-between border-b-2 border-ocean-profond pb-6 gap-6">
             <div className="flex items-center gap-4">
-              <img
-                src={logoPolyclinique}
-                alt="Polyclinique de Poitiers"
-                className="h-16 w-auto object-contain"
-              />
+              {logoSrc ? (
+                <img
+                  src={logoSrc}
+                  alt={nomSociete}
+                  className="h-16 w-auto object-contain"
+                />
+              ) : (
+                <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-ocean-nuit text-white">
+                  <Building2 className="h-8 w-8" />
+                </div>
+              )}
               <div>
                 <h1 className="text-lg font-black tracking-tight text-ocean-nuit uppercase">
-                  Polyclinique de Poitiers
+                  {nomSociete}
                 </h1>
-                <p className="text-2xs text-slate-500 font-medium">
-                  Soins Médicaux · Chirurgie · Maternité · Laboratoire d'Analyses
-                </p>
-                <p className="text-3xs text-slate-400 mt-0.5">
-                  BP 1254 Yaoundé — République du Cameroun · Tél : (+237) 222 00 00 00
-                </p>
+                {estPoitiers ? (
+                  <p className="text-2xs text-slate-500 font-medium">
+                    Soins Médicaux · Chirurgie · Maternité · Laboratoire d'Analyses
+                  </p>
+                ) : null}
+                {(adresseSociete || telSociete) ? (
+                  <p className="text-3xs text-slate-400 mt-0.5">
+                    {[adresseSociete, telSociete ? `Tél : ${telSociete}` : null].filter(Boolean).join(" · ")}
+                  </p>
+                ) : null}
               </div>
             </div>
 

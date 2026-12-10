@@ -1,7 +1,8 @@
 import { query, internalQuery, QueryCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { Doc } from "./_generated/dataModel";
 import { requireDroit } from "./lib/authz";
+import { identiteEntite } from "./lib/tenant";
 import { statutDocument } from "./lib/immatriculation";
 import { bulletinsPourPeriode } from "./lib/calculBulletins";
 import { rattachementsEffectifs, type Societe } from "./lib/societes";
@@ -21,33 +22,21 @@ async function employeDuMembre(ctx: QueryCtx, user: Doc<"users">): Promise<Doc<"
   return tous.find((e) => (e.email ?? "").trim().toLowerCase() === email) ?? null;
 }
 
-async function entrepriseDocument(ctx: QueryCtx) {
-  const p = await ctx.db.query("parametresEntreprise").first();
-  return {
-    nom: p?.nom ?? "", adresse: p?.adresse, couleurEntete: p?.couleurEntete, filigrane: p?.filigrane,
-    niu: p?.niu, numeroCnps: p?.numeroCnps, responsableRH: p?.responsableRH,
-  };
-}
-
-// Le bulletin figé d'un mois clôturé, au format unifié (celui de l'écran, du courrier et du PDF).
-// Depuis le lot R2 bis, un pluri-employé a UN bulletin PAR SOCIÉTÉ pour le même mois : chacune ne
-// porte que la part qu'elle verse (c'est normal, et non un oubli). Sans société demandée, on rend
-// le premier — celui de la société porteuse de sa fiche.
 async function monBulletin(ctx: QueryCtx, periode: string, societe?: Societe) {
   const me = await requireDroit(ctx, "/mes-bulletins");
   const emp = await employeDuMembre(ctx, me);
-  if (!emp) throw new Error("Votre compte n'est relié à aucune fiche employé. Demandez à la Direction de faire le lien (écran Membres).");
+  if (!emp) throw new ConvexError("Votre compte n'est relié à aucune fiche employé. Demandez à la Direction de faire le lien (écran Membres).");
   const figes = await ctx.db.query("bulletins").withIndex("by_employe_periode", (q) => q.eq("employeId", emp._id).eq("periode", periode)).collect();
-  if (!figes.length) throw new Error("Aucun bulletin validé pour ce mois.");
-  const r = await bulletinsPourPeriode(ctx, periode);
+  if (!figes.length) throw new ConvexError("Aucun bulletin validé pour ce mois.");
+  const r = await bulletinsPourPeriode(ctx, periode, emp.entiteId);
   const miens = r.bulletins.filter((b) => String(b.employeId) === String(emp._id));
   const bulletin = (societe ? miens.find((b) => b.societe === societe) : undefined) ?? miens[0];
-  if (!bulletin) throw new Error("Aucun bulletin validé pour ce mois.");
+  if (!bulletin) throw new ConvexError("Aucun bulletin validé pour ce mois.");
   // Le refus est posé ICI et pas seulement à l'écran : masquer un bouton n'est pas une sécurité.
   // `monBulletin` sert la consultation ET le PDF — d'où le drapeau rendu au lieu d'un rejet sec,
   // la consultation restant autorisée.
   const statut = statutDocument(emp.immatriculeImpots);
-  return { bulletin, entreprise: await entrepriseDocument(ctx), nom: emp.nom,
+  return { bulletin, entreprise: await identiteEntite(ctx, emp.entiteId), nom: emp.nom,
     societes: miens.map((b) => b.societe), statut };
 }
 

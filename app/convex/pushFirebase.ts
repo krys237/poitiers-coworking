@@ -7,7 +7,7 @@
 
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { importPKCS8, SignJWT } from "jose";
 import {
   classerReponseFcm,
@@ -53,7 +53,7 @@ async function obtenirJetonAcces(sa: CompteServiceFirebase, forcerRenouvellement
     signal: AbortSignal.timeout(10_000),
   });
   if (!resp.ok) {
-    throw new Error(`Échec échange OAuth2 Firebase (HTTP ${resp.status}).`);
+    throw new ConvexError(`Échec échange OAuth2 Firebase (HTTP ${resp.status}).`);
   }
   const data = (await resp.json()) as { access_token: string; expires_in?: number };
   const ttlMs = (data.expires_in ?? 3600) * 1000;
@@ -124,7 +124,7 @@ export const expedierPush = internalAction({
     try {
       sa = JSON.parse(saBrut) as CompteServiceFirebase;
       if (!sa.project_id || !sa.client_email || !sa.private_key) {
-        throw new Error("Champs project_id / client_email / private_key manquants.");
+        throw new ConvexError("Champs project_id / client_email / private_key manquants.");
       }
     } catch (err) {
       await ctx.runMutation(internal.envois.marquerStatut, {

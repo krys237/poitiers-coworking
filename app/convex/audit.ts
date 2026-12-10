@@ -1,5 +1,5 @@
 import { query, mutation, QueryCtx, MutationCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import { requireAudit, requireEntiteSiFournie } from "./lib/authz";
 import { journaliser } from "./lib/journal";
@@ -8,7 +8,7 @@ import { bulletinsPourPeriode } from "./lib/calculBulletins";
 import { moduleConfigurePourEntite } from "./lib/scopeEntite";
 
 // Module Audit — cloisonné : chaque fonction exige l'auditeur externe ou le DG (lib/authz.requireAudit).
-const verifierCategorie = (c: string) => { if (!estCategorieAudit(c)) throw new Error(`Catégorie d'audit inconnue : ${c}`); };
+const verifierCategorie = (c: string) => { if (!estCategorieAudit(c)) throw new ConvexError(`Catégorie d'audit inconnue : ${c}`); };
 const ligneV = { designation: v.string(), dateDebut: v.optional(v.string()), dateFin: v.optional(v.string()), montant: v.number(), notes: v.optional(v.string()) };
 const MODULE = "/audit";
 type Ctx = QueryCtx | MutationCtx;
@@ -28,7 +28,7 @@ async function verifierModuleAudit(ctx: Ctx, entiteId: Id<"entites"> | undefined
 // être possible, et une exception est le bon outil là où une saisie est en jeu.
 async function exigerModuleAudit(ctx: Ctx, entiteId: Id<"entites"> | undefined) {
   const mod = await verifierModuleAudit(ctx, entiteId);
-  if (!mod.configure) throw new Error(`L'Audit n'est pas configuré pour « ${mod.entiteNom} ». Activez ce module dans Paramètres → Sociétés avant de saisir.`);
+  if (!mod.configure) throw new ConvexError(`L'Audit n'est pas configuré pour « ${mod.entiteNom} ». Activez ce module dans Paramètres → Sociétés avant de saisir.`);
 }
 
 export const categories = query({ args: {}, handler: async (ctx) => { await requireAudit(ctx); return CATEGORIES_AUDIT.map(([cle, libelle]) => ({ cle, libelle })); } });
@@ -54,7 +54,7 @@ export const enregistrerLigne = mutation({
   handler: async (ctx, { entiteId, ligneId, periode, categorie, ...l }) => {
     await requireAudit(ctx, "faire"); await requireEntiteSiFournie(ctx, entiteId); verifierCategorie(categorie);
     await exigerModuleAudit(ctx, entiteId);
-    if (!l.designation.trim()) throw new Error("Désignation requise.");
+    if (!l.designation.trim()) throw new ConvexError("Désignation requise.");
     const doc = { entiteId, contexte: "audit" as const, periode, categorie, designation: l.designation.trim(), dateDebut: l.dateDebut || undefined, dateFin: l.dateFin || undefined, montant: Math.round(l.montant), notes: l.notes || undefined };
     if (ligneId) { await ctx.db.patch(ligneId, doc); return ligneId; }
     return await ctx.db.insert("primesMedecins", doc);

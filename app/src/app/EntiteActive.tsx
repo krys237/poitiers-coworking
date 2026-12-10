@@ -11,6 +11,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 
 export const CLE_ENTITE_ACTIVE = "poitiers:entite-active";
 
@@ -26,6 +27,16 @@ export type EntiteVue = {
    * jamais les réinterpréter ici.
    */
   modulesActifs?: string[];
+  raisonSociale?: string;
+  adresse?: string;
+  telephone?: string;
+  niu?: string;
+  numeroCnps?: string;
+  registreCommerce?: string;
+  dirigeant?: string;
+  emailExpediteur?: string;
+  logoId?: Id<"_storage">;
+  logoUrl?: string | null;
 };
 
 export type ContexteEntite = {
@@ -33,6 +44,10 @@ export type ContexteEntite = {
   entiteId: string | undefined;
   /** Nom affiché de l'entité active, ou `undefined` tant que la liste n'est pas chargée. */
   nom: string | undefined;
+  /** Slug stable de l'entité active. */
+  code: string | undefined;
+  /** Objet complet de l'entité active. */
+  entite: EntiteVue | undefined;
   /**
    * Les modules ouverts sur l'entité active — passer tel quel à `moduleOuvertSurEntite` /
    * `droitsDansEntite` (`convex/lib/modulesEntite.ts`), jamais réinterprété ici : `undefined`
@@ -48,6 +63,8 @@ export type ContexteEntite = {
 const EntiteContext = createContext<ContexteEntite>({
   entiteId: undefined,
   nom: undefined,
+  code: undefined,
+  entite: undefined,
   modulesActifs: undefined,
   basculer: () => {},
   entites: [],
@@ -108,11 +125,13 @@ export function FournisseurEntite({ children }: { children: ReactNode }) {
     () => ({
       entiteId: active?.entiteId,
       nom: active?.nom,
+      code: active?.code,
+      entite: active,
       modulesActifs: active?.modulesActifs,
       basculer,
       entites: chargees ?? [],
     }),
-    [active?.entiteId, active?.nom, active?.modulesActifs, basculer, chargees],
+    [active, basculer, chargees],
   );
 
   return <EntiteContext.Provider value={valeur}>{children}</EntiteContext.Provider>;

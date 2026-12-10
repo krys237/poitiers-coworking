@@ -10,7 +10,7 @@
 // espèces — une donnée que l'autre écran ne porte pas.
 
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { requireDroit , requireEntiteSiFournie} from "./lib/authz";
 import { journaliser } from "./lib/journal";
 import {
@@ -106,13 +106,13 @@ export const enregistrer = mutation({
   },
   handler: async (ctx, { ligneId, ...p }) => {
     const me = await requireDroit(ctx, MODULE, "faire");
-    if (!/^\d{4}-\d{2}$/.test(p.periode)) throw new Error("Période au format AAAA-MM.");
+    if (!/^\d{4}-\d{2}$/.test(p.periode)) throw new ConvexError("Période au format AAAA-MM.");
     const medecin = p.medecin.trim();
-    if (!medecin) throw new Error("Nom du médecin requis.");
-    if (!estTauxBase(p.tauxBase)) throw new Error("Taux attendu : 5 % ou 10 %.");
-    if (p.caAssurance < 0 || p.caEspeces < 0) throw new Error("Chiffre d'affaires négatif.");
+    if (!medecin) throw new ConvexError("Nom du médecin requis.");
+    if (!estTauxBase(p.tauxBase)) throw new ConvexError("Taux attendu : 5 % ou 10 %.");
+    if (p.caAssurance < 0 || p.caEspeces < 0) throw new ConvexError("Chiffre d'affaires négatif.");
     if (!Number.isInteger(p.caAssurance) || !Number.isInteger(p.caEspeces))
-      throw new Error("Chiffre d'affaires : entier FCFA attendu (pas de décimale).");
+      throw new ConvexError("Chiffre d'affaires : entier FCFA attendu (pas de décimale).");
 
     // Un même médecin deux fois dans la même période fausserait la déclaration sans qu'aucun
     // total ne paraisse anormal : on le refuse à l'écriture plutôt que de le signaler après.
@@ -123,7 +123,7 @@ export const enregistrer = mutation({
     const doublon = memePeriode.find(
       (r) => r.medecin.trim().toLowerCase() === medecin.toLowerCase() && r._id !== ligneId,
     );
-    if (doublon) throw new Error(`${medecin} figure déjà dans cette période : modifiez sa ligne.`);
+    if (doublon) throw new ConvexError(`${medecin} figure déjà dans cette période : modifiez sa ligne.`);
 
     const calc = retenueMedecin({ ...p, medecin });
     const doc = {
@@ -135,7 +135,7 @@ export const enregistrer = mutation({
 
     if (ligneId) {
       const avant = await ctx.db.get(ligneId);
-      if (!avant) throw new Error("Ligne introuvable.");
+      if (!avant) throw new ConvexError("Ligne introuvable.");
       await ctx.db.patch(ligneId, doc);
     } else {
       await ctx.db.insert("retenuesMedecins", { ...doc, entiteId: p.entiteId });
@@ -155,10 +155,10 @@ export const supprimer = mutation({
   handler: async (ctx, { ligneId, motif }) => {
     const me = await requireDroit(ctx, MODULE, "faire");
     const l = await ctx.db.get(ligneId);
-    if (!l) throw new Error("Ligne introuvable.");
+    if (!l) throw new ConvexError("Ligne introuvable.");
     // Un motif obligatoire : une ligne retirée d'une déclaration fiscale doit laisser une trace
     // de la raison, pas seulement de la suppression.
-    if (!motif.trim()) throw new Error("Motif de la suppression requis.");
+    if (!motif.trim()) throw new ConvexError("Motif de la suppression requis.");
     await ctx.db.delete(ligneId);
     await journaliser(ctx, {
       auteurId: me._id, auteurNom: me.nom ?? me.email, action: "retenue_medecin_suppression",

@@ -1,5 +1,5 @@
 import { query, mutation, internalMutation, internalQuery, MutationCtx, QueryCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser, requireDroit, requireEntiteSiFournie, droitsDuMembre } from "./lib/authz";
 import { estGrandLivreConfigure } from "./lib/scopeEntite";
@@ -128,13 +128,13 @@ export async function ecrireJournee(ctx: MutationCtx, args: {
   // Résultat constaté en production le 04/11/2026 : une journée de date "" a été créée, et comme
   // `journeeAvant` compare les dates lexicographiquement, "" précède toute date réelle — cette
   // ligne fantôme s'était donc installée à l'origine de la chaîne des soldes reportés.
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(args.date)) throw new Error("Date au format AAAA-MM-JJ.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(args.date)) throw new ConvexError("Date au format AAAA-MM-JJ.");
   const periode = periodeDe(args.date);
-  if (await moisCloture(ctx, periode)) throw new Error(`Le mois ${periode} est clôturé : journée immuable.`);
+  if (await moisCloture(ctx, periode)) throw new ConvexError(`Le mois ${periode} est clôturé : journée immuable.`);
   const j = await ctx.db.query("journeesFinancieres").withIndex("by_date", (q) => q.eq("date", args.date)).unique();
-  if (j?.cloture) throw new Error("Journée clôturée : immuable.");
+  if (j?.cloture) throw new ConvexError("Journée clôturée : immuable.");
   const verrou = await lireVerrou(ctx, args.date);
-  if (verrou && args.userId && verrou.parId !== args.userId) throw new Error(`Tableau verrouillé par ${verrou.parNom}.`);
+  if (verrou && args.userId && verrou.parId !== args.userId) throw new ConvexError(`Tableau verrouillé par ${verrou.parNom}.`);
 
   const manuels = args.soldesOuverture !== undefined || (j?.soldesOuvertureManuels ?? false);
   const ouverture = args.soldesOuverture ?? (j?.soldesOuvertureManuels ? j.soldesOuverture : (await ouverturePour(ctx, args.date, null)).soldes);
@@ -156,7 +156,7 @@ export const enregistrer = mutation({
   args: { date: v.string(), mouvements: mouvementsV, notes: v.optional(v.string()), soldesOuverture: v.optional(soldesV) },
   handler: async (ctx, a) => {
     const me = await requireDroit(ctx, "/financier", "faire");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date)) throw new Error("Date au format AAAA-MM-JJ.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date)) throw new ConvexError("Date au format AAAA-MM-JJ.");
     return await ecrireJournee(ctx, { ...a, userId: me._id, userNom: me.nom ?? me.email });
   },
 });
@@ -175,12 +175,12 @@ export const prendreVerrou = mutation({
   args: { date: v.string() },
   handler: async (ctx, { date }) => {
     const me = await requireDroit(ctx, "/financier", "faire");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Date au format AAAA-MM-JJ.");
-    if (await moisCloture(ctx, periodeDe(date))) throw new Error(`Le mois ${periodeDe(date)} est clôturé : journée immuable.`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new ConvexError("Date au format AAAA-MM-JJ.");
+    if (await moisCloture(ctx, periodeDe(date))) throw new ConvexError(`Le mois ${periodeDe(date)} est clôturé : journée immuable.`);
     const j = await ctx.db.query("journeesFinancieres").withIndex("by_date", (q) => q.eq("date", date)).unique();
-    if (j?.cloture) throw new Error("Journée clôturée : immuable.");
+    if (j?.cloture) throw new ConvexError("Journée clôturée : immuable.");
     const verrou = await lireVerrou(ctx, date);
-    if (verrou && verrou.parId !== me._id) throw new Error(`Tableau verrouillé par ${verrou.parNom}.`);
+    if (verrou && verrou.parId !== me._id) throw new ConvexError(`Tableau verrouillé par ${verrou.parNom}.`);
     const at = new Date().toISOString();
     await poserVerrou(ctx, date, me._id, me.nom ?? me.email ?? "?", at);
     const reglages = await lireReglages(ctx);
@@ -204,7 +204,7 @@ export const cloturerMois = mutation({
   args: { periode: v.string() },
   handler: async (ctx, { periode }) => {
     const me = await requireDroit(ctx, "/financier", "faire");
-    if (await moisCloture(ctx, periode)) throw new Error("Mois déjà clôturé.");
+    if (await moisCloture(ctx, periode)) throw new ConvexError("Mois déjà clôturé.");
     const journees = await ctx.db.query("journeesFinancieres").withIndex("by_periode", (q) => q.eq("periode", periode)).collect();
     for (const j of journees) await ctx.db.patch(j._id, { cloture: true, verrouParId: undefined, verrouAt: undefined, verrouNom: undefined });
     await ctx.db.insert("cloturesFinancieres", { periode, closedBy: me._id, closedAt: new Date().toISOString(), journees: journees.length });
@@ -243,7 +243,7 @@ export const attacherPiece = mutation({
     const me = await requireDroit(ctx, "/financier", "faire");
     let j = await ctx.db.query("journeesFinancieres").withIndex("by_date", (q) => q.eq("date", date)).unique();
     if (!j) { await ecrireJournee(ctx, { date, mouvements: {}, userId: me._id, userNom: me.nom ?? me.email }); j = (await ctx.db.query("journeesFinancieres").withIndex("by_date", (q) => q.eq("date", date)).unique())!; }
-    if (j.cloture) throw new Error("Journée clôturée : immuable.");
+    if (j.cloture) throw new ConvexError("Journée clôturée : immuable.");
     await ctx.db.patch(j._id, { pieces: { ...(j.pieces ?? {}), [cle]: storageId } });
   },
 });

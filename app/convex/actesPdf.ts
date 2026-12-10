@@ -15,7 +15,7 @@
 
 import { action } from "./_generated/server";
 import { v } from "convex/values";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { PDFDocument, StandardFonts, rgb, PDFFont } from "pdf-lib";
 import { MARGE_BASSE, MARGE_HAUTE_ENTETE, MARGE_LATERALE, nettoyerPourPdf, paragraphesActe } from "./lib/actes";
 
@@ -125,8 +125,9 @@ export const pdfActe = action({
 
 /** Aperçu avant délivrance : même rendu, sans rien enregistrer. */
 export const pdfApercu = action({
-  args: { corps: v.string(), titre: v.optional(v.string()), margeHaute: v.optional(v.number()) },
-  handler: async (_ctx, { corps, titre, margeHaute }): Promise<{ pdf: ArrayBuffer; nomFichier: string }> => {
+  args: { entiteId: v.optional(v.id("entites")), corps: v.string(), titre: v.optional(v.string()), margeHaute: v.optional(v.number()) },
+  handler: async (ctx, { entiteId, corps, titre, margeHaute }): Promise<{ pdf: ArrayBuffer; nomFichier: string }> => {
+    await ctx.runQuery(internal.users.verifierDroit, { module: "/employes", action: "voir", entiteId });
     const octets = await construireActePdf({ corps, margeHaute, titreOnglet: titre });
     return {
       pdf: octets.buffer.slice(octets.byteOffset, octets.byteOffset + octets.byteLength) as ArrayBuffer,

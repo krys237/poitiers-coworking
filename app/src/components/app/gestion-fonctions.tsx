@@ -60,7 +60,7 @@ export function GestionFonctions({ disabled }: { disabled?: boolean }) {
             </p>
             <BoutonAction
               size="sm"
-              onAction={() => reprendre({})}
+              onAction={() => reprendre({ ...(entiteActive ? { entiteId: entiteActive as any } : {}) })}
               succes={(r: any) =>
                 `${r.ajoutees} fonction(s) reprise(s)` +
                 (r.fichesSansFonction ? ` — ${r.fichesSansFonction} fiche(s) sans fonction` : "")
@@ -89,7 +89,7 @@ export function GestionFonctions({ disabled }: { disabled?: boolean }) {
                 <TableVide colonnes={5}>Aucune fonction.</TableVide>
               ) : (
                 liste.map((f) => (
-                  <LigneFonction key={String(f._id)} fonction={f} enregistrer={enregistrer} supprimer={supprimer} />
+                  <LigneFonction key={String(f._id)} fonction={f} entiteId={entiteActive} enregistrer={enregistrer} supprimer={supprimer} />
                 ))
               )}
             </TableBody>
@@ -124,6 +124,7 @@ export function GestionFonctions({ disabled }: { disabled?: boolean }) {
               disabled={!nouveau.libelle.trim()}
               onAction={() =>
                 enregistrer({
+                  ...(entiteActive ? { entiteId: entiteActive as any } : {}),
                   libelle: nouveau.libelle,
                   categorie: nouveau.categorie || undefined,
                   echelon: nouveau.echelon || undefined,
@@ -149,9 +150,10 @@ export function GestionFonctions({ disabled }: { disabled?: boolean }) {
 type Fonction = { _id: string; libelle: string; categorie?: string; echelon?: string; actif: boolean };
 
 function LigneFonction({
-  fonction, enregistrer, supprimer,
+  fonction, entiteId, enregistrer, supprimer,
 }: {
   fonction: Fonction;
+  entiteId?: string;
   enregistrer: ReturnType<typeof useMutation>;
   supprimer: ReturnType<typeof useMutation>;
 }) {
@@ -190,7 +192,7 @@ function LigneFonction({
         {modifie ? (
           <BoutonAction
             size="sm"
-            onAction={() => enregistrer({ id: fonction._id as any, ...v })}
+            onAction={() => enregistrer({ ...(entiteId ? { entiteId: entiteId as any } : {}), id: fonction._id as any, ...v })}
             succes="Fonction modifiée"
           >
             Enregistrer

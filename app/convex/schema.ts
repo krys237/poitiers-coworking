@@ -455,7 +455,8 @@ export default defineSchema({
         plafonnerAuForfait: v.boolean(),   // retenir min(forfait ; montant versé)
       })),
     })),
-  }).index("by_effective", ["effectiveFrom"]),
+  }).index("by_effective", ["effectiveFrom"])
+    .index("by_entite_effectiveFrom", ["entiteId", "effectiveFrom"]),
 
   // Éléments variables saisis par mois et par COUPLE (employé, société) depuis le lot R2 bis.
   saisiesMensuelles: defineTable({
@@ -680,7 +681,8 @@ export default defineSchema({
     parId: v.id("users"),
     parNom: v.string(),
     at: v.string(),                   // ISO, sert au calcul d'expiration
-  }).index("by_date", ["date"]),
+  }).index("by_date", ["date"])
+    .index("by_entite_date", ["entiteId", "date"]),
 
   documents: defineTable({
     entiteId: v.optional(v.id("entites")),   // société (personne morale) — voir la table `entites`
@@ -704,7 +706,8 @@ export default defineSchema({
   })
     .index("by_categorie", ["categorie"])
     .index("by_depose", ["deposeLe"])
-    .index("by_fichier", ["fichierId"]),
+    .index("by_fichier", ["fichierId"])
+    .index("by_entite_deposeLe", ["entiteId", "deposeLe"]),
 
   // Répertoire Fournisseurs (légers : nom, téléphone +237 obligatoire, ville)
   fournisseurs: defineTable({
@@ -719,7 +722,8 @@ export default defineSchema({
     creeLe: v.string(),
   })
     .index("by_nom", ["nom"])
-    .index("by_actif", ["actif"]),
+    .index("by_actif", ["actif"])
+    .index("by_entite_nom", ["entiteId", "nom"]),
 
   // ---- Activité (Phase 3 & Refonte Approvisionnement) ----
   // Commandes médicales, fournitures ou réactifs labo.
@@ -910,7 +914,9 @@ export default defineSchema({
   })
     .index("by_auteur", ["auteurId"])
     .index("by_avis", ["avis"])
-    .index("by_etat", ["etat"]),
+    .index("by_etat", ["etat"])
+    .index("by_entite_auteurId", ["entiteId", "auteurId"])
+    .index("by_entite_cree", ["entiteId", "cree"]),
 
   retenuesMedecins: defineTable({
     entiteId: v.optional(v.id("entites")),   // société (personne morale) — voir la table `entites`
@@ -1037,7 +1043,9 @@ export default defineSchema({
     ip: v.optional(v.string()),
   })
     .index("by_date", ["date"])
-    .index("by_action", ["action", "date"]),
+    .index("by_action", ["action", "date"])
+    .index("by_entite_date", ["entiteId", "date"])
+    .index("by_entite_action_date", ["entiteId", "action", "date"]),
 
   // ---- Notifications (lot S1) ----
   // Une ligne PAR DESTINATAIRE, écrite à l'émission (fan-out à l'écriture — voir la spec S1).
@@ -1067,7 +1075,9 @@ export default defineSchema({
     .index("by_destinataire_lu", ["destinataireId", "lu"])
     .index("by_destinataire_date", ["destinataireId", "creeLe"])
     .index("by_objet", ["objet.table", "objet.id"])
-    .index("by_lu_date", ["lu", "creeLe"]),
+    .index("by_lu_date", ["lu", "creeLe"])
+    .index("by_entite_destinataire_lu", ["entiteId", "destinataireId", "lu"])
+    .index("by_entite_destinataire_creeLe", ["entiteId", "destinataireId", "creeLe"]),
 
   // ---- Journal unifié des envois de notifications (lot S3, réutilisé par S4) ----
   envoisNotifications: defineTable({
@@ -1098,7 +1108,8 @@ export default defineSchema({
     .index("by_cle", ["cleIdempotence"])
     .index("by_notification", ["notificationId"])
     .index("by_message", ["messageId"])
-    .index("by_statut_date", ["statut", "creeLe"]),
+    .index("by_statut_date", ["statut", "creeLe"])
+    .index("by_entite_creeLe", ["entiteId", "creeLe"]),
 
   // ---- Appareils enregistrés pour le push Firebase (lot S4) ----
   appareils: defineTable({
@@ -1121,7 +1132,8 @@ export default defineSchema({
     emisLe: v.string(),
   })
     .index("by_cle", ["cle"])
-    .index("by_date", ["emisLe"]),
+    .index("by_date", ["emisLe"])
+    .index("by_entite_cle", ["entiteId", "cle"]),
 
   // ---- Pense-bêtes personnels (lot S7) ----
   penseBetes: defineTable({
@@ -1139,5 +1151,6 @@ export default defineSchema({
     creeLe: v.string(),
   })
     .index("by_membre_etat", ["membreId", "etat"])
-    .index("by_echeance", ["etat", "echeance"]),
+    .index("by_echeance", ["etat", "echeance"])
+    .index("by_entite_membre_etat", ["entiteId", "membreId", "etat"]),
 });

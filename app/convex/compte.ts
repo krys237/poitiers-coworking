@@ -3,7 +3,7 @@
 // `authAccounts`, fournisseur "password") : ses helpers exigent un contexte d'action, d'où ce fichier.
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { getAuthUserId, createAccount, modifyAccountCredentials, retrieveAccount, invalidateSessions } from "@convex-dev/auth/server";
 import { DataModel, Id } from "./_generated/dataModel";
 import { GenericActionCtx } from "convex/server";
@@ -70,15 +70,15 @@ export const changerMotDePasse = action({
   args: { ancien: v.string(), nouveau: v.string() },
   handler: async (ctx, { ancien, nouveau }): Promise<void> => {
     const userId = await getAuthUserId(ctx);
-    if (!userId) throw new Error("Non authentifié.");
+    if (!userId) throw new ConvexError("Non authentifié.");
     const me = await ctx.runQuery(api.users.me, {});
-    if (!me) throw new Error("Non authentifié.");
+    if (!me) throw new ConvexError("Non authentifié.");
     const e = erreurNouveauMotDePasse(nouveau, ancien);
-    if (e) throw new Error(e);
+    if (e) throw new ConvexError(e);
     try {
       await retrieveAccount(ctx, { provider: PROVIDER, account: { id: me.email, secret: ancien } });
     } catch {
-      throw new Error("Mot de passe actuel incorrect.");
+      throw new ConvexError("Mot de passe actuel incorrect.");
     }
     await modifyAccountCredentials(ctx, { provider: PROVIDER, account: { id: me.email, secret: nouveau } });
     await ctx.runMutation(internal.users.marquerMotDePasse, { userId, provisoire: false });

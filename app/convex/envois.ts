@@ -38,6 +38,7 @@ const RENDU_V = v.object({
  */
 export const preparer = internalMutation({
   args: {
+    entiteId: v.optional(v.id("entites")),
     type: v.string(),
     titre: v.string(),
     corps: v.optional(v.string()),
@@ -92,6 +93,7 @@ export const preparer = internalMutation({
           if (!existant) {
             const parametres = type.whatsapp.parametres((a.rendu ?? {}) as ContexteRendu);
             const envoiId = await ctx.db.insert("envoisNotifications", {
+              entiteId: a.entiteId,
               notificationId,
               destinataireId,
               canal: "whatsapp",
@@ -132,6 +134,7 @@ export const preparer = internalMutation({
             .first();
           if (!existant) {
             const envoiId = await ctx.db.insert("envoisNotifications", {
+              entiteId: a.entiteId,
               notificationId,
               destinataireId,
               canal: "push",

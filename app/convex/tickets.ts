@@ -14,8 +14,9 @@
 // faudrait une adresse pour le développeur, et l'expéditeur configuré ne sert qu'aux bulletins.
 
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
-import { getCurrentUser, requireDroit, requireEntiteSiFournie, droitsDuMembre } from "./lib/authz";
+import { v, ConvexError } from "convex/values";
+import { getCurrentUser, requireDroit, requireEntite, requireEntiteSiFournie, droitsDuMembre } from "./lib/authz";
+import { droitsEffectifsDansEntite } from "./lib/tenant";
 import { journaliser } from "./lib/journal";
 import { notifier } from "./notifications";
 import {
@@ -53,14 +54,14 @@ export const ouvrir = mutation({
     const me = await requireDroit(ctx, "/tickets", "faire");
     await requireEntiteSiFournie(ctx, a.entiteId);
     const erreurs = controlerTicket(a);
-    if (erreurs.length) throw new Error(erreurs.join(" "));
+    if (erreurs.length) throw new ConvexError(erreurs.join(" "));
 
     const pieces = a.pieces ?? [];
     if (pieces.length > PIECES_MAX)
-      throw new Error(`${PIECES_MAX} pièces au maximum par ticket.`);
+      throw new ConvexError(`${PIECES_MAX} pièces au maximum par ticket.`);
     for (const p of pieces) {
       const e = controlerPiece(p);
-      if (e) throw new Error(e);
+      if (e) throw new ConvexError(e);
     }
 
     const id = await ctx.db.insert("tickets", {
@@ -77,10 +78,12 @@ export const ouvrir = mutation({
       etat: "nouveau" as const,
     });
     await journaliser(ctx, {
+      entiteId: a.entiteId,
       auteurId: me._id, auteurNom: me.nom ?? me.email, action: "ticket_ouverture",
       cible: a.titre.trim(), detail: `${LIBELLE_NATURE[a.nature]}${pieces.length ? ` · ${pieces.length} pièce(s)` : ""}`,
     });
     await notifier(ctx, {
+      entiteId: a.entiteId,
       type: "ticket_ouvert",
       acteurId: me._id,
       acteurNom: me.nom ?? me.email,
@@ -104,15 +107,22 @@ export const liste = query({
   handler: async (ctx, { entiteId }) => {
     const me = await requireDroit(ctx, "/tickets");
     await requireEntiteSiFournie(ctx, entiteId);
-    // Index `by_entite_*` non confirmé sur `tickets` dans cette vague (cf. COMPTE-RENDU.md) : branche non filtrée conservée.
-    const droits = await droitsDuMembre(ctx, me);
+    const res = entiteId ? await droitsEffectifsDansEntite(ctx, me, entiteId) : null;
+    const droits = res?.droits ?? (await droitsDuMembre(ctx, me));
     const arbitre = !!droits["/tickets/arbitrage"]?.faire;
     const traite = !!droits["/tickets/traitement"]?.faire;
     const voitTout = arbitre || traite;
 
-    const rows = voitTout
-      ? await ctx.db.query("tickets").collect()
-      : await ctx.db.query("tickets").withIndex("by_auteur", (q) => q.eq("auteurId", me._id)).collect();
+    const rows = entiteId
+      ? voitTout
+        ? await ctx.db.query("tickets").withIndex("by_entite_cree", (q) => q.eq("entiteId", entiteId)).collect()
+        : await ctx.db
+            .query("tickets")
+            .withIndex("by_entite_auteurId", (q) => q.eq("entiteId", entiteId).eq("auteurId", me._id))
+            .collect()
+      : voitTout
+        ? await ctx.db.query("tickets").collect()
+        : await ctx.db.query("tickets").withIndex("by_auteur", (q) => q.eq("auteurId", me._id)).collect();
 
     const avecUrls = await Promise.all(
       rows.map(async (t) => ({
@@ -150,13 +160,16 @@ export const enAttente = query({
     // sans le droit, le compteur vaut 0, exactement comme pour qui n'arbitre ni ne traite.
     const me = await getCurrentUser(ctx);
     if (!me || me.enAttente || !me.isActive) return 0;
-    await requireEntiteSiFournie(ctx, entiteId);
-    const droits = await droitsDuMembre(ctx, me);
+    const res = entiteId ? await droitsEffectifsDansEntite(ctx, me, entiteId) : null;
+    if (entiteId && !res) return 0;
+    const droits = res?.droits ?? (await droitsDuMembre(ctx, me));
     if (!droits["/tickets"]?.voir) return 0;
     const arbitre = !!droits["/tickets/arbitrage"]?.faire;
     const traite = !!droits["/tickets/traitement"]?.faire;
     if (!arbitre && !traite) return 0;
-    const rows = await ctx.db.query("tickets").collect();
+    const rows = entiteId
+      ? await ctx.db.query("tickets").withIndex("by_entite_cree", (q) => q.eq("entiteId", entiteId)).collect()
+      : await ctx.db.query("tickets").collect();
     const c = compter(rows);
     // Qui porte les deux casquettes voit le plus urgent des deux, pas la somme : un même ticket
     // compterait deux fois.
@@ -174,18 +187,21 @@ export const arbitrer = mutation({
   handler: async (ctx, { ticketId, avis, motif }) => {
     const me = await requireDroit(ctx, "/tickets/arbitrage", "faire");
     const t = await ctx.db.get(ticketId);
-    if (!t) throw new Error("Ticket introuvable.");
+    if (!t) throw new ConvexError("Ticket introuvable.");
+    if (t.entiteId) await requireEntite(ctx, t.entiteId);
     const erreurs = controlerArbitrage(avis, motif);
-    if (erreurs.length) throw new Error(erreurs.join(" "));
+    if (erreurs.length) throw new ConvexError(erreurs.join(" "));
 
     await ctx.db.patch(ticketId, {
       avis, avisPar: me.nom ?? me.email, avisLe: maintenant(), avisMotif: motif?.trim() || undefined,
     });
     await journaliser(ctx, {
+      entiteId: t.entiteId,
       auteurId: me._id, auteurNom: me.nom ?? me.email, action: "ticket_arbitrage",
       cible: t.titre, detail: `${LIBELLE_AVIS[avis]}${motif?.trim() ? ` — ${motif.trim()}` : ""}`,
     });
     await notifier(ctx, {
+      entiteId: t.entiteId,
       type: "ticket_arbitre",
       acteurId: me._id,
       acteurNom: me.nom ?? me.email,
@@ -209,18 +225,21 @@ export const avancer = mutation({
   handler: async (ctx, { ticketId, etat, note }) => {
     const me = await requireDroit(ctx, "/tickets/traitement", "faire");
     const t = await ctx.db.get(ticketId);
-    if (!t) throw new Error("Ticket introuvable.");
+    if (!t) throw new ConvexError("Ticket introuvable.");
+    if (t.entiteId) await requireEntite(ctx, t.entiteId);
     const erreurs = controlerEtat(etat, note);
-    if (erreurs.length) throw new Error(erreurs.join(" "));
+    if (erreurs.length) throw new ConvexError(erreurs.join(" "));
 
     await ctx.db.patch(ticketId, {
       etat, etatPar: me.nom ?? me.email, etatLe: maintenant(), etatNote: note?.trim() || undefined,
     });
     await journaliser(ctx, {
+      entiteId: t.entiteId,
       auteurId: me._id, auteurNom: me.nom ?? me.email, action: "ticket_traitement",
       cible: t.titre, detail: `${LIBELLE_ETAT[etat]}${note?.trim() ? ` — ${note.trim()}` : ""}`,
     });
     await notifier(ctx, {
+      entiteId: t.entiteId,
       type: "ticket_avance",
       acteurId: me._id,
       acteurNom: me.nom ?? me.email,

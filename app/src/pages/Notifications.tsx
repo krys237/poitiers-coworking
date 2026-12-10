@@ -10,6 +10,7 @@ import { Bell, CheckCheck, Smartphone, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { useEntite } from "@/app/EntiteActive";
 import { TYPES, type Importance } from "../../convex/lib/notifications";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -79,6 +80,8 @@ export function Notifications() {
 
 function OngletHistorique() {
   const navigate = useNavigate();
+  const { entiteId } = useEntite();
+  const entiteIdTyped = entiteId as Id<"entites"> | undefined;
   const [curseur, setCurseur] = useState<string | undefined>(undefined);
   const [pages, setPages] = useState<any[]>([]);
   const [nonLuesSeules, setNonLuesSeules] = useState(false);
@@ -86,7 +89,10 @@ function OngletHistorique() {
   const [filtreType, setFiltreType] = useState<string>("tous");
   const { lignes: nbLignes, setLignes, hauteurMax } = useLignesVisibles("notifications", 15);
 
-  const pageCourante = useQuery(api.notifications.historique, { limite: 30, avant: curseur });
+  const pageCourante = useQuery(
+    api.notifications.historique,
+    entiteIdTyped ? { entiteId: entiteIdTyped, limite: 30, avant: curseur } : "skip",
+  );
   const marquerLue = useMutation(api.notifications.marquerLue);
   const marquerToutesLues = useMutation(api.notifications.marquerToutesLues);
 
@@ -155,7 +161,8 @@ function OngletHistorique() {
             variant="outline"
             size="sm"
             className="gap-1.5 text-xs"
-            onClick={() => void marquerToutesLues({})}
+            disabled={!entiteIdTyped}
+            onClick={() => void marquerToutesLues(entiteIdTyped ? { entiteId: entiteIdTyped } : {})}
           >
             <CheckCheck className="h-3.5 w-3.5" />
             Tout marquer comme lu
@@ -424,7 +431,9 @@ function OngletPreferences() {
 }
 
 function OngletRappels() {
-  const rappels = useQuery(api.penseBetes.miens);
+  const { entiteId } = useEntite();
+  const entiteIdTyped = entiteId as Id<"entites"> | undefined;
+  const rappels = useQuery(api.penseBetes.miens, entiteIdTyped ? { entiteId: entiteIdTyped } : "skip");
   const creer = useMutation(api.penseBetes.creer);
   const annuler = useMutation(api.penseBetes.annuler);
   const navigate = useNavigate();
@@ -442,7 +451,7 @@ function OngletRappels() {
     if (!texte.trim()) return;
     try {
       const echeance = new Date(`${date}T${heure}`).toISOString();
-      await creer({ texte: texte.trim(), echeance });
+      await creer({ ...(entiteIdTyped ? { entiteId: entiteIdTyped } : {}), texte: texte.trim(), echeance });
       setTexte("");
       champTexteRef.current?.focus();
       toast.success("Pense-bête ajouté.");

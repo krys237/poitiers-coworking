@@ -4,7 +4,7 @@
 import { action, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { PDFDocument, StandardFonts, rgb, PDFFont, PDFPage } from "pdf-lib";
 import { libellePeriode, nomFichierPdf } from "./lib/periode";
 import { libellePeriodesConges } from "./lib/absences";
@@ -257,7 +257,7 @@ async function envoyerWhatsapp(numero: string, pdf: Uint8Array, nomDuFichier: st
   const texte = await res.text();
   let json: any = null;
   try { json = JSON.parse(texte); } catch { /* réponse non JSON : traitée comme une erreur ci-dessous */ }
-  if (!res.ok || !json || json.error || !(json.sent === true || json.sent === "true")) throw new Error(`UltraMsg ${res.status} : ${texte.slice(0, 300)}`);
+  if (!res.ok || !json || json.error || !(json.sent === true || json.sent === "true")) throw new ConvexError(`UltraMsg ${res.status} : ${texte.slice(0, 300)}`);
   return json.id !== undefined ? String(json.id) : undefined;
 }
 
@@ -265,6 +265,7 @@ async function envoyerWhatsapp(numero: string, pdf: Uint8Array, nomDuFichier: st
 // Chaque canal est réel ou simulé selon sa clé et son interrupteur (voir courrier.mode).
 export const envoyerCourrier = action({
   args: {
+    entiteId: v.optional(v.id("entites")),
     periode: v.string(), employeIds: v.optional(v.array(v.id("employes"))),
     // Couples (employé, société) retenus : un pluri-employé a un courrier par employeur.
     cles: v.optional(v.array(v.string())),
@@ -305,7 +306,7 @@ export const envoyerCourrier = action({
     for (const p of lots) {
       const voies = canauxDe(p);
       if (voies.whatsapp) {
-        const base = { employeId: p.employeId as Id<"employes">, societe: p.societe, periode: args.periode, email: p.whatsapp as string, canal: "whatsapp" as const };
+        const base = { entiteId: args.entiteId, employeId: p.employeId as Id<"employes">, societe: p.societe, periode: args.periode, email: p.whatsapp as string, canal: "whatsapp" as const };
         if (!p.whatsapp) {
           echecs++;
           await ctx.runMutation(internal.courrier.enregistrerEnvoi, { ...base, statut: "echec", mode: modeWa, erreur: "Numéro WhatsApp manquant" });
@@ -328,7 +329,7 @@ export const envoyerCourrier = action({
         }
       }
       if (!voies.email) continue;
-      const base = { employeId: p.employeId as Id<"employes">, societe: p.societe, periode: args.periode, email: p.email as string, canal: "email" as const };
+      const base = { entiteId: args.entiteId, employeId: p.employeId as Id<"employes">, societe: p.societe, periode: args.periode, email: p.email as string, canal: "email" as const };
       if (!p.email) {
         echecs++;
         await ctx.runMutation(internal.courrier.enregistrerEnvoi, { ...base, statut: "echec", mode: modeEnvoi, erreur: "Adresse e-mail manquante" });
@@ -346,7 +347,7 @@ export const envoyerCourrier = action({
               attachments: [{ filename: nomFichier(p.entreprise?.nom ?? "PAIE", p.nom, args.periode), content: Buffer.from(pdf).toString("base64") }],
             }),
           });
-          if (!res.ok) throw new Error(`Resend ${res.status} : ${(await res.text()).slice(0, 300)}`);
+          if (!res.ok) throw new ConvexError(`Resend ${res.status} : ${(await res.text()).slice(0, 300)}`);
           const json = (await res.json()) as { id?: string };
           await ctx.runMutation(internal.courrier.enregistrerEnvoi, { ...base, statut: "envoye", mode: "reel", messageId: json.id });
           envoyes++;
@@ -367,10 +368,10 @@ export const envoyerCourrier = action({
 // par page). Mois ouvert ou clôturé. Le fichier est renvoyé tel quel, sans être stocké : le PDF archivé
 // d'un mois clôturé reste celui des Archives. Droit : voir les bulletins (courrier.payloads).
 export const pdfBulletins = action({
-  args: { periode: v.string(), employeId: v.optional(v.id("employes")) },
-  handler: async (ctx, { periode, employeId }): Promise<{ pdf: ArrayBuffer; nomFichier: string; bulletins: number }> => {
-    const lots: any[] = await ctx.runQuery(internal.courrier.payloads, { periode, employeIds: employeId ? [employeId] : undefined });
-    if (!lots.length) throw new Error("Aucun bulletin pour cette période.");
+  args: { entiteId: v.optional(v.id("entites")), periode: v.string(), employeId: v.optional(v.id("employes")) },
+  handler: async (ctx, { entiteId, periode, employeId }): Promise<{ pdf: ArrayBuffer; nomFichier: string; bulletins: number }> => {
+    const lots: any[] = await ctx.runQuery(internal.courrier.payloads, { entiteId, periode, employeIds: employeId ? [employeId] : undefined });
+    if (!lots.length) throw new ConvexError("Aucun bulletin pour cette période.");
     const pdfs = await Promise.all(lots.map((p) => buildPdf({ bulletin: p.bulletin, periode, entreprise: p.entreprise })));
     let octets: Uint8Array;
     if (pdfs.length === 1) octets = pdfs[0];
@@ -395,15 +396,15 @@ export const pdfBulletins = action({
 // embauché, société différente ce mois-là…) sont silencieusement ignorées plutôt que de faire
 // échouer tout le téléchargement.
 export const pdfBulletinsEmploye = action({
-  args: { employeId: v.id("employes"), periodes: v.array(v.string()) },
-  handler: async (ctx, { employeId, periodes }): Promise<{ pdf: ArrayBuffer; nomFichier: string; bulletins: number }> => {
-    if (!periodes.length) throw new Error("Choisissez au moins une période.");
+  args: { entiteId: v.optional(v.id("entites")), employeId: v.id("employes"), periodes: v.array(v.string()) },
+  handler: async (ctx, { entiteId, employeId, periodes }): Promise<{ pdf: ArrayBuffer; nomFichier: string; bulletins: number }> => {
+    if (!periodes.length) throw new ConvexError("Choisissez au moins une période.");
     const lots: { periode: string; lot: any }[] = [];
     for (const periode of periodes) {
-      const l: any[] = await ctx.runQuery(internal.courrier.payloads, { periode, employeIds: [employeId] });
+      const l: any[] = await ctx.runQuery(internal.courrier.payloads, { entiteId, periode, employeIds: [employeId] });
       if (l.length) lots.push({ periode, lot: l[0] });
     }
-    if (!lots.length) throw new Error("Aucun bulletin pour ce salarié sur ces périodes.");
+    if (!lots.length) throw new ConvexError("Aucun bulletin pour ce salarié sur ces périodes.");
     const pdfs = await Promise.all(lots.map(({ periode, lot }) => buildPdf({ bulletin: lot.bulletin, periode, entreprise: lot.entreprise })));
     let octets: Uint8Array;
     if (pdfs.length === 1) octets = pdfs[0];
@@ -429,7 +430,7 @@ export const pdfMonBulletin = action({
   handler: async (ctx, { periode, societe }): Promise<{ pdf: ArrayBuffer; nomFichier: string }> => {
     const r: any = await ctx.runQuery(internal.mesBulletins.pourPdf, { periode, societe });
     // Refus SERVEUR : l'écran masque le bouton, mais c'est ici que la règle est opposable.
-    if (r.statut && !r.statut.telechargeable) throw new Error(r.statut.motifRefus);
+    if (r.statut && !r.statut.telechargeable) throw new ConvexError(r.statut.motifRefus);
     const octets = await buildPdf({ bulletin: r.bulletin, periode, entreprise: r.entreprise });
     return { pdf: octets.buffer.slice(octets.byteOffset, octets.byteOffset + octets.byteLength) as ArrayBuffer, nomFichier: nomFichier(r.entreprise?.nom ?? "PAIE", r.nom, periode) };
   },
@@ -439,8 +440,8 @@ type ResultatArchive = { periode: string; generes: number; dejaPresents: number;
 
 // Génère et stocke le PDF de chaque bulletin figé d'un mois clôturé (idempotent : ignore ceux déjà archivés).
 // Corps partagé : appelé par l'action publique (niveau 4) et par la version interne planifiée à la clôture.
-async function archiver(ctx: any, periode: string): Promise<ResultatArchive> {
-  const lots: any[] = await ctx.runQuery(internal.archives.snapshotsPourPdf, { periode });
+async function archiver(ctx: any, periode: string, entiteId?: Id<"entites">): Promise<ResultatArchive> {
+  const lots: any[] = await ctx.runQuery(internal.archives.snapshotsPourPdf, { entiteId, periode });
   let generes = 0, dejaPresents = 0, octets = 0;
   for (const s of lots) {
     if (s.pdfId) { dejaPresents++; continue; }
@@ -453,15 +454,15 @@ async function archiver(ctx: any, periode: string): Promise<ResultatArchive> {
 }
 
 export const archiverPdfs = action({
-  args: { periode: v.string() },
-  handler: async (ctx, { periode }): Promise<ResultatArchive> => {
-    await ctx.runQuery(internal.users.verifierDroit, { module: "/paie/archives", action: "faire" });
-    return await archiver(ctx, periode);
+  args: { entiteId: v.optional(v.id("entites")), periode: v.string() },
+  handler: async (ctx, { entiteId, periode }): Promise<ResultatArchive> => {
+    await ctx.runQuery(internal.users.verifierDroit, { module: "/paie/archives", action: "faire", entiteId });
+    return await archiver(ctx, periode, entiteId);
   },
 });
 
 // Planifiée par `payroll.cloturer` quand le réglage « PDF à la clôture » est actif (pas d'identité : interne).
 export const archiverPdfsPlanifie = internalAction({
-  args: { periode: v.string() },
-  handler: async (ctx, { periode }): Promise<ResultatArchive> => archiver(ctx, periode),
+  args: { entiteId: v.optional(v.id("entites")), periode: v.string() },
+  handler: async (ctx, { entiteId, periode }): Promise<ResultatArchive> => archiver(ctx, periode, entiteId),
 });

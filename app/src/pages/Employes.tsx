@@ -79,7 +79,7 @@ export function Employes() {
   // Comptes de connexion (décision du 13/10/2026) : une fiche employé ne se connecte pas, son compte se crée ici.
   const voitComptes = usePeut("/membres");
   const peutCreerCompte = usePeut("/membres", "faire");
-  const comptes = useQuery(api.users.comptesParEmploye, voitComptes ? {} : "skip");
+  const comptes = useQuery(api.users.comptesParEmploye, voitComptes && entiteIdTyped ? { entiteId: entiteIdTyped } : "skip");
   const creerCompte = useAction(api.compte.creerCompteEmploye);
   const fichierRef = React.useRef<HTMLInputElement>(null);
 

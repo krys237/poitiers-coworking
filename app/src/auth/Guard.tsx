@@ -20,10 +20,11 @@ import { MotDePasseObligatoire } from "./MotDePasseObligatoire";
 import "./auth.css";
 
 function Patiente({ message }: { message: string }) {
+  const { nom } = useEntite();
   return (
     <div className="auth-page">
       <div className="auth-card auth-centre">
-        <p className="auth-marque">POITIERS COWORKING</p>
+        <p className="auth-marque">{nom ?? "Plateforme de gestion"}</p>
         <p className="auth-attente-texte">{message}</p>
       </div>
     </div>
@@ -33,10 +34,11 @@ function Patiente({ message }: { message: string }) {
 /** Compte créé mais pas encore autorisé par un Directeur Général. */
 function EnAttente({ email }: { email: string }) {
   const { signOut } = useAuthActions();
+  const { nom } = useEntite();
   return (
     <div className="auth-page">
       <div className="auth-card auth-centre">
-        <p className="auth-marque">POITIERS COWORKING</p>
+        <p className="auth-marque">{nom ?? "Plateforme de gestion"}</p>
         <h1 className="auth-titre">Compte en attente d'autorisation</h1>
         <p className="auth-attente-texte">
           Votre compte <b>{email}</b> a bien été créé, mais aucun accès ne lui a encore été attribué.
@@ -148,8 +150,9 @@ export function Guard({ perm, children }: { perm: string; children: ReactNode })
   if (!d?.voir) return <Refuse module={perm} />;
   // Confort d'écran seulement : le refus qui compte est celui du serveur, sur chaque requête
   // scopée par entité (travail d'un autre agent). Ici, on évite juste qu'un écran retiré du
-  // menu reste atteignable par son URL.
-  if (!moduleOuvertSurEntite(modulesActifs, perm)) return <RefuseModuleFerme module={perm} entiteNom={nom} />;
+  // menu reste atteignable par son URL. `/api-readme` est une clé technique réservée au super_admin.
+  const ouvertEntite = (perm === "/api-readme" && me.role === "super_admin") || moduleOuvertSurEntite(modulesActifs, perm);
+  if (!ouvertEntite) return <RefuseModuleFerme module={perm} entiteNom={nom} />;
   const lectureSeule = !d.faire && !!MODULE_PAR_CLE[perm]?.faire;
   return <>{lectureSeule && <DroitsPartiels module={perm} droits={me.droits ?? {}} />}{children}</>;
 }

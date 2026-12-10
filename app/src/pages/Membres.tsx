@@ -24,7 +24,7 @@ import { DESCRIPTION, LIBELLE, NIVEAU, ROLES_ORDONNES, peutAttribuer, peutModifi
 import { peutAccorderRole } from "../../convex/lib/perimetre";
 import { erreurTelephone, formaterTelephone } from "../../convex/lib/telephone";
 import { MOT_DE_PASSE_PROVISOIRE, estEmailTechnique } from "../../convex/lib/motDePasse";
-import { usePeut } from "@/auth/useMe";
+import { useMe, usePeut } from "@/auth/useMe";
 import { useEntite } from "@/app/EntiteActive";
 import { ChampTelephone } from "@/components/app/champ-telephone";
 import { messageErreur } from "@/lib/format";
@@ -96,7 +96,7 @@ const sansAccents = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g
 
 export function Membres() {
   const membres = useQuery(api.users.liste);
-  const me = useQuery(api.users.me);
+  const me = useMe();
   // Démonstration du contexte multi-société (Lot 2) : lu ici pour affichage uniquement,
   // `api.users.liste` n'étant pas scopée par entité (cf. CONTRAT-ECRANS.md).
   const { entiteId, nom: entiteActiveNom, entites: mesEntites } = useEntite();
@@ -107,7 +107,10 @@ export function Membres() {
   const peutFaire = usePeut("/membres", "faire");
   const peutReinitialiser = usePeut("/membres/mot-de-passe", "faire");
   // Sans accès aux employés : pas de liste (donc pas de lien possible) plutôt qu'une erreur.
-  const employes = useQuery(api.employes.liste, me?.droits?.["/employes"]?.voir ? {} : "skip") as EmployeLie[] | undefined;
+  const employes = useQuery(
+    api.employes.liste,
+    me?.droits?.["/employes"]?.voir && entiteId ? { entiteId: entiteId as any } : "skip",
+  ) as EmployeLie[] | undefined;
 
   const [persistant, setPersistant] = useSaisiePersistante("membres", false);
   const lignesVisibles = useLignesVisibles("membres", 15);

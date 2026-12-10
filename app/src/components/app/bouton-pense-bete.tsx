@@ -7,6 +7,8 @@ import { useMutation } from "convex/react";
 import { BellPlus } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
+import { useEntite } from "@/app/EntiteActive";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -54,6 +56,7 @@ export function BoutonPenseBete({
   const [texte, setTexte] = useState(texteDefaut ?? `Suivre le dossier ${reference}`);
   const [echeance, setEcheance] = useState(() => raccourciDate(1));
   const [enCours, setEnCours] = useState(false);
+  const { entiteId } = useEntite();
   const creer = useMutation(api.penseBetes.creer);
 
   async function enregistrer(e: React.FormEvent) {
@@ -61,6 +64,7 @@ export function BoutonPenseBete({
     setEnCours(true);
     try {
       await creer({
+        ...(entiteId ? { entiteId: entiteId as Id<"entites"> } : {}),
         texte,
         echeance: new Date(echeance).toISOString(),
         objet: { table, id, reference },

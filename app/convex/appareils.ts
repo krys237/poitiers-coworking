@@ -1,7 +1,7 @@
 // Appareils enregistrés pour le push système Firebase (lot S4).
 // Toutes les opérations publiques sont strictement limitées au membre courant.
 import { internalMutation, mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { getCurrentUser } from "./lib/authz";
 
 /** Enregistre ou rafraîchit un jeton FCM pour le membre courant. Idempotente. */
@@ -14,9 +14,9 @@ export const enregistrer = mutation({
   },
   handler: async (ctx, a) => {
     const user = await getCurrentUser(ctx);
-    if (!user || !user.isActive || user.enAttente) throw new Error("Non authentifié.");
+    if (!user || !user.isActive || user.enAttente) throw new ConvexError("Non authentifié.");
     const jeton = a.jeton.trim();
-    if (!jeton) throw new Error("Jeton d'appareil vide.");
+    if (!jeton) throw new ConvexError("Jeton d'appareil vide.");
 
     const maintenant = new Date().toISOString();
     const existant = await ctx.db
@@ -52,7 +52,7 @@ export const oublier = mutation({
   args: { jeton: v.string() },
   handler: async (ctx, { jeton }) => {
     const user = await getCurrentUser(ctx);
-    if (!user || !user.isActive || user.enAttente) throw new Error("Non authentifié.");
+    if (!user || !user.isActive || user.enAttente) throw new ConvexError("Non authentifié.");
 
     const existant = await ctx.db
       .query("appareils")

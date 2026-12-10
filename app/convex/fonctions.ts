@@ -10,8 +10,8 @@
 // référentiel propose, il ne contraint pas.
 
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
-import { requireDroit, requireUnDesDroits, requireEntiteSiFournie } from "./lib/authz";
+import { v, ConvexError } from "convex/values";
+import { requireDroit, requireUnDesDroits, requireEntiteSiFournie, verifierAppartenanceEntite } from "./lib/authz";
 
 const normaliser = (s: string) => s.trim().replace(/\s+/g, " ");
 
@@ -47,7 +47,7 @@ export const enregistrer = mutation({
     await requireDroit(ctx, "/employes", "faire");
     await requireEntiteSiFournie(ctx, entiteId);
     const propre = normaliser(libelle);
-    if (!propre) throw new Error("Le libellé de la fonction est obligatoire.");
+    if (!propre) throw new ConvexError("Le libellé de la fonction est obligatoire.");
 
     // Comparaison insensible à la casse et aux espaces : « Aide soignant » et « aide  soignant »
     // sont la même fonction, et deux lignes jumelles rendraient la liste inutilisable.
@@ -58,11 +58,12 @@ export const enregistrer = mutation({
     const homonyme = voisines.find(
       (f) => f.libelle.toLowerCase() === propre.toLowerCase() && f._id !== id,
     );
-    if (homonyme) throw new Error(`La fonction « ${homonyme.libelle} » existe déjà.`);
+    if (homonyme) throw new ConvexError(`La fonction « ${homonyme.libelle} » existe déjà.`);
 
     if (id) {
       const f = await ctx.db.get(id);
-      if (!f) throw new Error("Fonction introuvable.");
+      if (!f) throw new ConvexError("Fonction introuvable.");
+      await verifierAppartenanceEntite(ctx, f.entiteId, entiteId);
       await ctx.db.patch(id, {
         libelle: propre,
         categorie: categorie?.trim() || undefined,
@@ -90,8 +91,12 @@ export const supprimer = mutation({
   handler: async (ctx, { id }) => {
     await requireDroit(ctx, "/employes", "faire");
     const f = await ctx.db.get(id);
-    if (!f) throw new Error("Fonction introuvable.");
-    const porteurs = (await ctx.db.query("employes").collect()).filter(
+    if (!f) throw new ConvexError("Fonction introuvable.");
+    await verifierAppartenanceEntite(ctx, f.entiteId);
+    const employes = f.entiteId
+      ? await ctx.db.query("employes").withIndex("by_entite_matricule", (q) => q.eq("entiteId", f.entiteId)).collect()
+      : await ctx.db.query("employes").collect();
+    const porteurs = employes.filter(
       (e) => (e.fonction ?? "").toLowerCase() === f.libelle.toLowerCase(),
     );
     if (porteurs.length) {
@@ -109,13 +114,19 @@ export const supprimer = mutation({
  * sinon la RH devrait ressaisir ce qui existe déjà.
  */
 export const reprendreDesFiches = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { entiteId: v.optional(v.id("entites")) },
+  handler: async (ctx, { entiteId }) => {
     await requireDroit(ctx, "/employes", "faire");
+    await requireEntiteSiFournie(ctx, entiteId);
+    const fonctionsExistantes = entiteId
+      ? await ctx.db.query("fonctions").withIndex("by_entite_libelle", (q) => q.eq("entiteId", entiteId)).collect()
+      : await ctx.db.query("fonctions").collect();
     const existantes = new Set(
-      (await ctx.db.query("fonctions").collect()).map((f) => f.libelle.toLowerCase()),
+      fonctionsExistantes.map((f) => f.libelle.toLowerCase()),
     );
-    const employes = await ctx.db.query("employes").collect();
+    const employes = entiteId
+      ? await ctx.db.query("employes").withIndex("by_entite_matricule", (q) => q.eq("entiteId", entiteId)).collect()
+      : await ctx.db.query("employes").collect();
 
     // Une fonction par libellé distinct, avec la catégorie et l'échelon les plus fréquents —
     // deux fiches peuvent porter la même fonction dans des classements différents.
@@ -140,6 +151,7 @@ export const reprendreDesFiches = mutation({
 
     for (const v of vues.values()) {
       await ctx.db.insert("fonctions", {
+        entiteId,
         libelle: v.libelle,
         categorie: plusFrequent(v.categories),
         echelon: plusFrequent(v.echelons),
