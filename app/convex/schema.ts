@@ -847,7 +847,8 @@ export default defineSchema({
     .index("by_date", ["date"])
     .index("by_auteur", ["auteurId"])
     .index("by_auteur_date", ["auteurId", "date"])
-    .index("by_entite_date", ["entiteId", "date"]),
+    .index("by_entite_date", ["entiteId", "date"])
+    .index("by_entite_auteur_date", ["entiteId", "auteurId", "date"]),
 
   // Tableau de caisse mensuel (statistiques). Total espèces et chiffre d'affaires sont calculés (lib/stats.ts).
   statsCaisse: defineTable({

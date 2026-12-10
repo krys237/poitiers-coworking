@@ -25,9 +25,11 @@ Deux exigences en découlent, et elles sont déjà prises en compte dans le chan
 
 ---
 
-## 2. La question centrale, non tranchée : comment isole-t-on deux exploitants ?
+## 2. La question centrale : comment isole-t-on les sociétés et les exploitants ?
 
-**Statut : DIFFÉRÉ au 25/11/2026.** Le propriétaire veut d'abord accumuler les besoins ici.
+**Décision du 10/12/2026** :
+- **Pour les sociétés du groupe actuel (Poitiers, eDrTim, futures entités internes)** : **Option A retenue** — multi-tenant hermétique par colonne (`entiteId` requis + RLS centralisé côté Convex + remount frontend par `key={entiteId}`) sur une base unique, hébergée en **Convex Self-Hosted (Docker + PostgreSQL)** sur Windows Server local avec passerelles d'exposition distante.
+- **Pour la future commercialisation white-label à des exploitants tiers concurrents** : **Option C (Hybride — un déploiement par client)** consignée comme référence d'architecture pour les mises à jour éventuelles, afin de garantir une étanchéité physique totale entre entreprises concurrentes.
 
 | | Un déploiement par client | Un déploiement partagé |
 |---|---|---|
@@ -38,14 +40,12 @@ Deux exigences en découlent, et elles sont déjà prises en compte dans le chan
 | Un client qui part | on supprime son déploiement | il faut extraire ses lignes de partout |
 | Facturation / quotas | lisible par déploiement | à construire |
 
-**Recommandation de l'agent de déploiement : un déploiement par client.** Il s'agit de paie et de
+**Recommandation de l'agent de déploiement (consignée pour la V2 white-label) : Option C — un déploiement par client externe.** Il s'agit de paie et de
 données de santé ; un filtre oublié expose la rémunération de l'effectif d'un concurrent. Le
 déploiement est la seule frontière que le code ne peut pas franchir par erreur. Le surcoût est réel
 et il est le prix de cette garantie.
 
-⚠️ **À noter si l'option partagée est retenue** : le chantier multi-société ne la prépare **pas**.
-Il livre la dimension *société*, pas la dimension *client*. Ajouter un `clientId` après coup
-demanderait de reprendre chaque index une seconde fois.
+⚠️ **À noter si l'option partagée est retenue plus tard** : le chantier multi-société livre la dimension *société* (`entiteId`), pas la dimension *client*. Ajouter un `clientId` après coup demanderait de reprendre chaque index une seconde fois.
 
 ---
 
@@ -94,13 +94,9 @@ décrite ici.
 
 ### 3.4 Les trois déclarants de paie
 
-`SESAME | SOFINA | SGC` est un type figé (`convex/schema.ts:19`). **Décision du 25/11 : on n'y
-touche pas** pour le multi-société — c'est le même employeur, et toutes les sociétés peuvent les
-porter. Mais pour un autre exploitant, ces trois noms ne veulent rien dire.
+`SESAME | SOFINA | SGC` est un type figé (`convex/schema.ts:19`). **Décision confirmée le 10/12/2026** : les prochaines entreprises de cette version groupe restent sur le même schéma de paie `SESAME | SOFINA | SGC`.
 
-→ **Pré-requis white label : les déclarants deviennent des lignes en base**, et le renommage
-`societe` → `declarant` du champ devient nécessaire (8 tables, déroulé en trois temps — le même que
-`salaireBrut` → `salaireBase`).
+→ **Pré-requis white label (décidé le 10/12/2026)** : dans la version white-label, la paie s'appuiera sur un **service de paiement / déclarants paramétrables avec possibilité d'ajout en base** (les déclarants deviennent des lignes en base, et le renommage `societe` → `declarant` devient nécessaire sur 8 tables en trois temps).
 
 ### 3.5 La marque
 
@@ -166,3 +162,4 @@ généralisé.
 | 25/11/2026 | Les **déclarants de paie** (SESAME/SOFINA/SGC) restent inchangés et transversaux aux sociétés. Leur passage en base est un pré-requis *white label*, pas *multi-société*. | propriétaire |
 | 02/12/2026 | Les soldes **LILAS** et **E DR TIM** sont retirés du grand livre : jamais une écriture. `edrtim_finance` est **conservé**, il porte de la donnée. | propriétaire |
 | 07/12/2026 | Une **seconde entité** (`e-dr-tim`) est créée en production. La dimension société est donc en usage réel — mais la question du **niveau client** reste différée (§ 2). | propriétaire |
+| 10/12/2026 | **Option A retenue** pour le groupe (multi-tenant hermétique par `entiteId` + RLS sur base unique) en **Convex Self-Hosted (Docker + PostgreSQL)** sur Windows Server local avec passerelles d'exposition. **Option C (1 déploiement par client externe)** consignée pour la V2 white-label, avec service de paiement / déclarants paramétrables ajoutables en base (version groupe conservant `SESAME/SOFINA/SGC`). | propriétaire |

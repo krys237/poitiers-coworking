@@ -31,6 +31,7 @@ export const creerMembre = action({
   args: {
     email: v.optional(v.string()), nom: v.optional(v.string()), role: ROLE, poste: v.optional(v.string()), departement: v.optional(v.string()),
     societe: v.optional(SOCIETE), codeAcces: v.optional(v.string()), phone: v.optional(v.string()), employeId: v.optional(v.id("employes")),
+    entitePrincipaleId: v.optional(v.id("entites")),
   },
   handler: async (ctx, a): Promise<{ id: Id<"users">; email: string }> => {
     const { id, email } = await ctx.runMutation(api.users.creer, a);
@@ -45,7 +46,7 @@ export const creerCompteEmploye = action({
   args: { employeId: v.id("employes") },
   handler: async (ctx, { employeId }): Promise<{ id: Id<"users">; email: string }> => {
     const e = await ctx.runQuery(internal.users.pourCompteEmploye, { employeId });
-    const { id, email } = await ctx.runMutation(api.users.creer, { nom: e.nom, email: e.email, phone: e.phone, societe: e.societe, poste: e.poste, role: "employe", employeId });
+    const { id, email } = await ctx.runMutation(api.users.creer, { nom: e.nom, email: e.email, phone: e.phone, societe: e.societe, poste: e.poste, role: "employe", employeId, entitePrincipaleId: e.entitePrincipaleId });
     await poserProvisoire(ctx, email);
     return { id, email };
   },

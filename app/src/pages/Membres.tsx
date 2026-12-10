@@ -88,7 +88,7 @@ function SelectRole({ valeur, onChange, auteur, id, taille = "md", className, ar
   );
 }
 
-type Fiche = { userId: string | null; email: string; nom: string; role: Role; poste: string; departement: string; societe: string; codeAcces: string; phone: string; isActive: boolean; enAttente: boolean; employeId: string };
+type Fiche = { userId: string | null; email: string; nom: string; role: Role; poste: string; departement: string; societe: string; codeAcces: string; phone: string; isActive: boolean; enAttente: boolean; employeId: string; entitePrincipaleId: string };
 type EmployeLie = { _id: string; nom: string; matricule: string; email?: string; whatsapp?: string; societe?: string; fonction?: string; actif: boolean };
 const sansAccents = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
@@ -99,7 +99,7 @@ export function Membres() {
   const me = useQuery(api.users.me);
   // Démonstration du contexte multi-société (Lot 2) : lu ici pour affichage uniquement,
   // `api.users.liste` n'étant pas scopée par entité (cf. CONTRAT-ECRANS.md).
-  const { nom: entiteActiveNom, entites: mesEntites } = useEntite();
+  const { entiteId, nom: entiteActiveNom, entites: mesEntites } = useEntite();
   const modifier = useMutation(api.users.modifier);
   const creer = useAction(api.compte.creerMembre);
   const reinitialiser = useAction(api.compte.reinitialiser);
@@ -131,8 +131,9 @@ export function Membres() {
     userId: String(m._id), email: m.email, nom: m.nom ?? "", role: m.role, poste: m.poste ?? "", departement: m.departement ?? "",
     societe: m.societe ?? "", codeAcces: "", phone: m.phone ?? "", isActive: autoriser ? true : !!m.isActive, enAttente: !!m.enAttente,
     employeId: m.employeId ? String(m.employeId) : "",
+    entitePrincipaleId: m.entitePrincipaleId ? String(m.entitePrincipaleId) : "",
   });
-  const nouvelle = (): Fiche => ({ userId: null, email: "", nom: "", role: "employe", poste: "", departement: "", societe: "", codeAcces: "", phone: "", isActive: true, enAttente: false, employeId: "" });
+  const nouvelle = (): Fiche => ({ userId: null, email: "", nom: "", role: "employe", poste: "", departement: "", societe: "", codeAcces: "", phone: "", isActive: true, enAttente: false, employeId: "", entitePrincipaleId: entiteId ?? "" });
 
   const monRole = me?.role as Role | undefined;
   // Changement de rôle directement dans la ligne : journalisé côté serveur, borné au niveau de l'auteur.
@@ -147,10 +148,20 @@ export function Membres() {
 
   const enregistrer = async (f: Fiche) => {
     if (f.userId) {
-      await modifier({ userId: f.userId as any, role: f.role, nom: f.nom || undefined, poste: f.poste || undefined, departement: f.departement || undefined, societe: (f.societe || undefined) as any, codeAcces: f.codeAcces || undefined, phone: f.phone.trim() || undefined, isActive: f.isActive, employeId: (f.employeId || null) as any });
+      await modifier({
+        userId: f.userId as any, role: f.role, nom: f.nom || undefined, poste: f.poste || undefined, departement: f.departement || undefined,
+        societe: (f.societe || undefined) as any, codeAcces: f.codeAcces || undefined, phone: f.phone.trim() || undefined, isActive: f.isActive,
+        employeId: (f.employeId || null) as any,
+        entitePrincipaleId: f.entitePrincipaleId ? (f.entitePrincipaleId as any) : undefined,
+      });
       toast.success(f.enAttente && f.isActive ? `Accès accordé à ${f.nom || f.email}` : `Membre ${f.nom || f.email} mis à jour`, { description: libelleRole(f.role) });
     } else {
-      await creer({ email: f.email.trim() || undefined, nom: f.nom || undefined, role: f.role, poste: f.poste || undefined, departement: f.departement || undefined, societe: (f.societe || undefined) as any, codeAcces: f.codeAcces || undefined, phone: f.phone.trim() || undefined, employeId: (f.employeId || undefined) as any });
+      await creer({
+        email: f.email.trim() || undefined, nom: f.nom || undefined, role: f.role, poste: f.poste || undefined, departement: f.departement || undefined,
+        societe: (f.societe || undefined) as any, codeAcces: f.codeAcces || undefined, phone: f.phone.trim() || undefined,
+        employeId: (f.employeId || undefined) as any,
+        entitePrincipaleId: (f.entitePrincipaleId || entiteId || undefined) as any,
+      });
       toast.success(`Membre ${f.nom || f.email.trim() || formaterTelephone(f.phone)} créé`, { description: `${libelleRole(f.role)} · mot de passe provisoire ${MOT_DE_PASSE_PROVISOIRE}, à changer à sa première connexion` });
     }
   };
@@ -273,6 +284,7 @@ export function Membres() {
             <FormFiche
               fiche={fiche}
               employes={employes ?? []}
+              mesEntites={mesEntites}
               auteur={monRole}
               estMoi={!!(me && fiche.userId && String(me._id) === fiche.userId)}
               lectureSeule={!peutFaire}
@@ -293,14 +305,21 @@ export function Membres() {
 
 // --- Fiche membre ------------------------------------------------------------------
 
-function FormFiche({ fiche, auteur, estMoi, dernierDg, employes, lectureSeule, onFermer, onEnregistrer, onDesactiver, onReinitialiser }: {
-  fiche: Fiche; auteur: Role | undefined; estMoi: boolean; dernierDg: boolean; employes: EmployeLie[]; lectureSeule?: boolean;
+function FormFiche({ fiche, auteur, estMoi, dernierDg, employes, mesEntites, lectureSeule, onFermer, onEnregistrer, onDesactiver, onReinitialiser }: {
+  fiche: Fiche; auteur: Role | undefined; estMoi: boolean; dernierDg: boolean; employes: EmployeLie[];
+  mesEntites: { entiteId: string; nom: string }[]; lectureSeule?: boolean;
   onFermer: () => void; onEnregistrer: (f: Fiche) => Promise<void>; onDesactiver: () => Promise<void>;
   /** Réinitialisation du mot de passe (droit « Membres : réinitialiser un mot de passe ») ; absent = pas proposé. */
   onReinitialiser?: () => Promise<void>;
 }) {
   const [f, setF] = React.useState(fiche);
   const [enCours, setEnCours] = React.useState(false);
+  const peutAdminEntite = !!auteur && NIVEAU[auteur] >= 7;
+  const toutesEntites = useQuery(api.entites.liste, peutAdminEntite ? {} : "skip");
+  const entitesDisponibles = React.useMemo(
+    () => (toutesEntites ? toutesEntites.filter((e) => e.actif || e.entiteId === f.entitePrincipaleId) : mesEntites),
+    [toutesEntites, mesEntites, f.entitePrincipaleId],
+  );
   const creation = !f.userId;
   const autorisation = fiche.enAttente && fiche.isActive;
   const texte = (cle: keyof Fiche, libelle: string, placeholder?: string, requis?: boolean, type = "text") => (
@@ -338,14 +357,31 @@ function FormFiche({ fiche, auteur, estMoi, dernierDg, employes, lectureSeule, o
         <Champ libelle="Téléphone" aide="Indicatif pré-rempli · sert aussi d'identifiant de connexion" erreur={erreurTelephone(f.phone)}>
           {(a) => <ChampTelephone id={a.id} aria-describedby={a["aria-describedby"]} aria-invalid={a["aria-invalid"]} valeur={f.phone} onChange={(v) => setF({ ...f, phone: v })} />}
         </Champ>
-        <Champ libelle="Société" aide="Segmente paie et exports">
+        <Champ libelle="Déclarant paie (société)" aide="Segmente paie et exports (SESAME / SOFINA / SGC)">
           {(a) => (
             <Select value={f.societe || AUCUNE} onValueChange={(v) => setF({ ...f, societe: v === AUCUNE ? "" : v })}>
-              <SelectTrigger id={a.id} className="w-full" aria-label="Société"><SelectValue /></SelectTrigger>
+              <SelectTrigger id={a.id} className="w-full" aria-label="Déclarant paie"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value={AUCUNE}>— aucune —</SelectItem>{SOCIETES.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
             </Select>
           )}
         </Champ>
+        {entitesDisponibles.length > 0 ? (
+          <Champ libelle="Société principale (espace de travail)" aide={peutAdminEntite ? "Société ouverte par défaut à la connexion" : "Réservé au Directeur Général"}>
+            {(a) => (
+              <Select
+                value={f.entitePrincipaleId || AUCUNE}
+                onValueChange={(v) => setF({ ...f, entitePrincipaleId: v === AUCUNE ? "" : v })}
+                disabled={!peutAdminEntite}
+              >
+                <SelectTrigger id={a.id} className="w-full" aria-label="Société principale"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={AUCUNE}>— aucune —</SelectItem>
+                  {entitesDisponibles.map((e) => <SelectItem key={e.entiteId} value={e.entiteId}>{e.nom}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+          </Champ>
+        ) : null}
         <Champ libelle="Fiche employé" aide={f.employeId ? "Ses bulletins apparaissent dans « Mes bulletins »" : creation ? "Choisir la fiche remplit nom, téléphone et e-mail" : "À relier pour qu'il voie ses bulletins (sinon : même e-mail que la fiche)"}>
           {(a) => (
             <Select value={f.employeId || AUCUNE} onValueChange={(v) => {
@@ -684,7 +720,7 @@ function BlocAccesEntites({ membreId, auteur, lectureSeule }: {
 const CS = "bg-ocean-brume/40 align-middle";
 
 function LigneSaisie({ auteur, onEnregistrer }: { auteur: Role | undefined; onEnregistrer: (f: Fiche) => Promise<void> }) {
-  const vierge = (): Fiche => ({ userId: null, email: "", nom: "", role: "employe", poste: "", departement: "", societe: "", codeAcces: "", phone: "", isActive: true, enAttente: false, employeId: "" });
+  const vierge = (): Fiche => ({ userId: null, email: "", nom: "", role: "employe", poste: "", departement: "", societe: "", codeAcces: "", phone: "", isActive: true, enAttente: false, employeId: "", entitePrincipaleId: "" });
   const [f, setF] = React.useState<Fiche>(vierge);
   const [enCours, setEnCours] = React.useState(false);
   const premier = React.useRef<HTMLInputElement>(null);

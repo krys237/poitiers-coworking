@@ -490,3 +490,59 @@ export const configurerModulesInitiaux = internalMutation({
     return { faites, ignorees, totalModulesDisponibles: tous.length };
   },
 });
+
+/**
+ * Rattrapage idempotent et reprenable par lots des lignes orphelines (sans `entiteId` ou sans
+ * `users.entitePrincipaleId`). Évite le plafond de lectures/écritures de `migrerEntites` sur une
+ * base déjà peuplée et ne réécrit JAMAIS un rattachement existant.
+ */
+export const rattacherOrphelins = internalMutation({
+  args: { codeEntite: v.string(), table: v.string(), limite: v.optional(v.number()) },
+  handler: async (ctx, { codeEntite, table, limite }) => {
+    const code = codeEntite.trim().toLowerCase();
+    const cible = await ctx.db
+      .query("entites")
+      .withIndex("by_code", (q) => q.eq("code", code))
+      .unique();
+    if (!cible) throw new Error(`Société introuvable : « ${code} ».`);
+
+    const max = Math.max(1, Math.min(limite ?? 200, 300));
+
+    if (table === "users") {
+      const rattaches: { id: string; nom: string; role: string }[] = [];
+      for await (const u of ctx.db.query("users")) {
+        if (u.entitePrincipaleId || !u.isActive) continue;
+        await ctx.db.patch(u._id, { entitePrincipaleId: cible._id });
+        rattaches.push({ id: String(u._id), nom: u.nom ?? u.email, role: u.role });
+        if (rattaches.length >= max) break;
+      }
+      return {
+        table: "users",
+        entite: cible.code,
+        modifies: rattaches.length,
+        rattaches,
+        restePossible: rattaches.length === max,
+      };
+    }
+
+    const tableScope = TABLES_SCOPEES.find((t) => t === table);
+    if (!tableScope) {
+      throw new Error(`Table non éligible au rattachement : « ${table} ».`);
+    }
+
+    let modifies = 0;
+    for await (const r of ctx.db.query(tableScope)) {
+      if ((r as { entiteId?: Id<"entites"> }).entiteId) continue;
+      await ctx.db.patch(r._id, { entiteId: cible._id } as never);
+      modifies++;
+      if (modifies >= max) break;
+    }
+
+    return {
+      table: tableScope,
+      entite: cible.code,
+      modifies,
+      restePossible: modifies === max,
+    };
+  },
+});
