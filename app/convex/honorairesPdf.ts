@@ -61,12 +61,15 @@ async function dessinerCoupon(doc: PDFDocument, l: Ligne, periode: string, socie
   y -= 28;
   page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 1.5, color: SCEAU });
   y -= 8;
-  cadre(M, y, IW, 26, BANDE);
+  // Le nom sur sa propre ligne, réduit s'il le faut : les noms complets dépassent souvent 40 signes.
+  cadre(M, y, IW, 36, BANDE);
   txt("DÉTAIL RÈGLEMENT", M + 6, y - 9, 6.5, font, GRIS);
-  txt(l.fiche.nom, M + 6, y - 20, 9.5, bold);
-  const infos = [l.fiche.niu ? `NIU ${l.fiche.niu}` : "", l.fiche.tauxBase ? `taux ${l.fiche.tauxBase} % + CAC` : "exonéré"].filter(Boolean).join(" · ");
-  txt(infos, M, y - 20, 7, font, GRIS, "r", IW - 6);
-  y -= 34;
+  let taille = 9.5;
+  while (taille > 6.5 && bold.widthOfTextAtSize(clean(l.fiche.nom), taille) > IW - 12) taille -= 0.5;
+  txt(l.fiche.nom, M + 6, y - 20, taille, bold);
+  const infos = [l.fiche.niu ? `NIU ${l.fiche.niu}` : "NIU à renseigner", l.fiche.tauxBase ? `taux ${l.fiche.tauxBase} % + CAC` : "exonéré"].join(" · ");
+  txt(infos, M + 6, y - 31, 7, font, GRIS);
+  y -= 44;
 
   // 1. Revenu mensuel — les compartiments que le médecin reconnaît.
   titreSection("1. REVENU MENSUEL");
