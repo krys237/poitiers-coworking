@@ -124,7 +124,7 @@ const NAV: { grp: string; items: NavItem[] }[] = [
       { to: "/paie/courrier", label: "Courrier de paie", perm: "/paie/courrier", icon: Mail },
       { to: "/paie/planning", label: "Planning des absences", perm: "/paie/planning", icon: CalendarDays },
       { to: "/paie/dipe", label: "DIPE (impôts & CNPS)", perm: "/paie/dipe", icon: FileSpreadsheet },
-      { to: "/retenues-medecins", label: "Retenue médecins", perm: "/retenues-medecins", icon: Percent },
+      { to: "/retenues-medecins", label: "Honoraires médecins", perm: "/retenues-medecins", icon: Percent },
       { to: "/paie/archives", label: "Archives", perm: "/paie/archives", icon: Archive },
     ],
   },

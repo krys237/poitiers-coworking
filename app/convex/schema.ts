@@ -937,6 +937,53 @@ export default defineSchema({
     .index("by_medecin", ["medecin"])
     .index("by_entite_periode", ["entiteId", "periode"]),
 
+  // Honoraires des médecins (11/12/2026) — remplace le classeur « TABLEAUX MEDECINS » de la RH.
+  // Hors paie : les médecins ne sont pas salariés. Voir `lib/honorairesMedecins.ts`.
+  //
+  // La FICHE porte tout ce qui ne change pas d'un mois sur l'autre : un seul taux, lu par le
+  // calcul, le coupon, la répartition et l'attestation — le classeur en avait deux qui divergeaient.
+  medecins: defineTable({
+    entiteId: v.optional(v.id("entites")),   // société (personne morale) — voir la table `entites`
+    nom: v.string(),
+    niu: v.optional(v.string()),              // immatriculation fiscale, pour l'attestation
+    tauxBase: v.number(),                     // 0 (exonéré), 5 ou 10 — CAC de 10 % en sus
+    motifTaux: v.optional(v.string()),        // pourquoi ce taux (exonération, décision RH…)
+    reglement: v.union(v.literal("societe"), v.literal("momo")),
+    payeur: v.optional(v.union(v.literal("SESAME"), v.literal("SOFINA"))),
+    chequeCcei: v.boolean(),
+    cleFacture: v.optional(v.string()),       // « AMBANI » dans « 11/AMBANI/2026 »
+    categorie: v.optional(v.string()),        // médecin, commission, externe… (libellé libre)
+    actif: v.boolean(),
+    ordre: v.optional(v.number()),
+  })
+    .index("by_entite", ["entiteId"]),
+
+  // Les montants d'un médecin pour un mois. `fige` = le calcul arrêté à la clôture, fiche comprise.
+  honorairesMois: defineTable({
+    entiteId: v.optional(v.id("entites")),   // société (personne morale) — voir la table `entites`
+    medecinId: v.id("medecins"),
+    periode: v.string(),                      // "YYYY-MM"
+    assurance: v.number(),
+    especes: v.number(),
+    scanner: v.number(),
+    labo: v.number(),
+    commission: v.number(),
+    dette: v.number(),
+    notes: v.optional(v.string()),
+    fige: v.optional(v.any()),
+  })
+    .index("by_entite_periode", ["entiteId", "periode"])
+    .index("by_medecin_periode", ["medecinId", "periode"]),
+
+  cloturesHonoraires: defineTable({
+    entiteId: v.optional(v.id("entites")),   // société (personne morale) — voir la table `entites`
+    periode: v.string(),
+    clotureLe: v.number(),
+    parNom: v.string(),
+    totaux: v.any(),
+  })
+    .index("by_entite_periode", ["entiteId", "periode"]),
+
   primesMedecins: defineTable({
     entiteId: v.optional(v.id("entites")),   // société (personne morale) — voir la table `entites`
     contexte: v.union(v.literal("stats"), v.literal("audit")),

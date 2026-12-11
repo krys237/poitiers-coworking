@@ -31,7 +31,7 @@ const TITRES_PAGES: Record<string, { titre: string; sousTitre: string }> = {
   "/paie/courrier": { titre: "Courrier de paie", sousTitre: "Lettres et bulletins imprimables" },
   "/paie/planning": { titre: "Planning des absences", sousTitre: "Congés et indisponibilités" },
   "/actes": { titre: "Actes RH", sousTitre: "Contrats, attestations et décisions" },
-  "/retenues-medecins": { titre: "Retenue médecins", sousTitre: "Retenues à la source sur honoraires" },
+  "/retenues-medecins": { titre: "Honoraires médecins", sousTitre: "Coupons, retenues à la source et répartition du paiement" },
   "/tickets": { titre: "Tickets", sousTitre: "Dysfonctionnements et demandes internes" },
   "/paie/dipe": { titre: "DIPE (impôts & CNPS)", sousTitre: "Déclarations mensuelles par déclarant" },
   "/paie/archives": { titre: "Archives de paie", sousTitre: "Historique des clôtures mensuelles" },

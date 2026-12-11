@@ -379,7 +379,7 @@ const TABLES_SCOPEES = [
   "employes", "rattachements", "saisiesMensuelles", "primesCharges", "bulletins", "envois",
   "cloturesPaie", "absences", "rubriquesPaie", "journeesFinancieres", "cloturesFinancieres",
   "verrousFinanciers", "documents", "commandes", "fournisseurs", "interventions", "comptesRendus",
-  "statsCaisse", "primesMedecins", "rapportsAudit", "tickets", "actes", "retenuesMedecins",
+  "statsCaisse", "primesMedecins", "rapportsAudit", "tickets", "actes", "retenuesMedecins", "medecins", "honorairesMois", "cloturesHonoraires",
   "services", "fonctions", "journalActivite", "notifications", "envoisNotifications",
   "rappelsEmis", "penseBetes",
 ] as const;

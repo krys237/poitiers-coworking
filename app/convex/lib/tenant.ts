@@ -49,7 +49,7 @@ export const TABLES_SCOPEES_TENANT = [
   "rapportsAudit",
   "tickets",
   "actes",
-  "retenuesMedecins",
+  "retenuesMedecins", "medecins", "honorairesMois", "cloturesHonoraires",
   "services",
   "fonctions",
   "journalActivite",

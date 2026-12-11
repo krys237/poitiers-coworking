@@ -33,6 +33,7 @@ test_job:
     # Congés, planning et absences
     - npm run test:conges
     - npm run test:decompteConges
+    - npm run test:honoraires
     - npm run test:planning
     - npm run test:absences
     # Finances et exploitation

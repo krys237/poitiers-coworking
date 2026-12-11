@@ -31,6 +31,11 @@ export const ACTIONS_LIBELLES = [
   ["retenue_medecin_creation", "Retenue médecin déclarée"],
   ["retenue_medecin_modification", "Retenue médecin modifiée"],
   ["retenue_medecin_suppression", "Retenue médecin retirée"],
+  // Honoraires des médecins (11/12/2026) : la fiche porte le taux, la clôture fige la déclaration.
+  ["honoraires_fiche", "Fiche médecin modifiée"],
+  ["honoraires_saisie", "Honoraires médecin saisis"],
+  ["honoraires_cloture", "Honoraires du mois clôturés"],
+  ["honoraires_reouverture", "Honoraires du mois rouverts"],
   // Tickets (N5). Journalisés comme le reste : un besoin refusé doit laisser une trace de qui a
   // refusé et pourquoi.
   ["ticket_ouverture", "Ticket ouvert"],
@@ -58,5 +63,6 @@ export const FAMILLE_ACTION: Record<ActionJournal, FamilleJournal> = {
   caisse_modification_tardive: "finances", feries_modification: "paie",
   retenue_medecin_creation: "paie", retenue_medecin_modification: "paie",
   retenue_medecin_suppression: "paie",
+  honoraires_fiche: "paie", honoraires_saisie: "paie", honoraires_cloture: "paie", honoraires_reouverture: "paie",
   ticket_ouverture: "acces", ticket_arbitrage: "acces", ticket_traitement: "acces",
 };

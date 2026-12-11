@@ -96,7 +96,7 @@ export const MODULES: Module[] = [
   { cle: "/caisse", libelle: "Caisse du mois", categorie: "Exploitation", voir: "Consulter les intervalles et le chiffre d'affaires", faire: "Saisir, importer, supprimer un intervalle", niveauVoir: 3, niveauFaire: 3 },
   { cle: "/caisse/deverrouillage", libelle: "Caisse : modifier après le délai", categorie: "Exploitation", voir: null, faire: "Corriger ou supprimer un intervalle verrouillé (délai réglé dans Paramètres)", niveauVoir: 7, niveauFaire: 7 },
   { cle: "/primes-medecins", libelle: "Primes médecins", categorie: "Exploitation", voir: "Consulter les primes par catégorie", faire: "Saisir, importer, supprimer une prime", niveauVoir: 3, niveauFaire: 3 },
-  { cle: "/retenues-medecins", libelle: "Retenue médecins (impôts)", categorie: "Paie", voir: "Consulter et exporter la déclaration mensuelle", faire: "Saisir et supprimer une ligne", niveauVoir: 3, niveauFaire: 4 },
+  { cle: "/retenues-medecins", libelle: "Honoraires médecins (coupons, retenues)", categorie: "Paie", voir: "Consulter, imprimer et exporter coupons, répartition et attestation", faire: "Gérer les fiches, saisir, clôturer et rouvrir un mois", niveauVoir: 3, niveauFaire: 4 },
   // Tickets (demande N5). Ouvrir un ticket est ouvert à TOUS — c'est le point du module : qui
   // constate un dysfonctionnement doit pouvoir le dire sans demander la permission.
   { cle: "/tickets", libelle: "Tickets", categorie: "Exploitation", voir: "Suivre ses propres tickets", faire: "Ouvrir un ticket, avec captures d'écran", niveauVoir: 1, niveauFaire: 1 },

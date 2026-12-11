@@ -127,7 +127,7 @@ describe("Isolation périmètre, rôles par société et modules actifs", () => 
 });
 
 describe("Cohérence des tables scopées RLS entre tenant.ts et entites.ts", () => {
-  it("TABLES_SCOPEES_TENANT (tenant.ts) et TABLES_SCOPEES (entites.ts) déclarent exactement les mêmes 30 tables", () => {
+  it("TABLES_SCOPEES_TENANT (tenant.ts) et TABLES_SCOPEES (entites.ts) déclarent exactement les mêmes 33 tables", () => {
     const tenantSrc = fs.readFileSync(path.resolve("convex/lib/tenant.ts"), "utf8");
     const entitesSrc = fs.readFileSync(path.resolve("convex/entites.ts"), "utf8");
 
@@ -139,7 +139,7 @@ describe("Cohérence des tables scopées RLS entre tenant.ts et entites.ts", () 
 
     const tTenant = extraire(tenantSrc, "TABLES_SCOPEES_TENANT");
     const tEntites = extraire(entitesSrc, "TABLES_SCOPEES");
-    assert.equal(tTenant.length, 30);
+    assert.equal(tTenant.length, 33);
     assert.deepEqual(tTenant, tEntites);
   });
 });
