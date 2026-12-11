@@ -1,6 +1,6 @@
 // Logique PURE du planning des absences : jours calendaires, ventilation par mois, acquisition et solde de congés.
 import { TYPES_ABSENCE } from "./absencesLegales.ts";
-import { compterOuvrables, type ReglesOuvrables } from "./congesOuvrables.ts";
+import { compterOuvrables, decaler, indexFeries, jourSemaine, prochainJourOuvrable, type ReglesOuvrables } from "./congesOuvrables.ts";
 
 export type TypeAbsence = string;
 
@@ -58,6 +58,85 @@ export function joursOuvrablesDansMois(
   const a = ev.dateDebut > debut ? ev.dateDebut : debut;
   const b = ev.dateFin < fin ? ev.dateFin : fin;
   return a > b ? 0 : compterOuvrables(a, b, feries, regles);
+}
+
+// ---------------------------------------------------------------------------
+// Décompte d'une absence (11/12/2026)
+// ---------------------------------------------------------------------------
+//
+// Règle rappelée par la RH le 11/12/2026 : « le dimanche est considéré comme un jour férié payé
+// en permanence ; quand la personne part en congé, le dimanche n'entre pas dans le décompte ».
+// La paie l'appliquait déjà (lot R4), mais l'écran des absences affichait des jours CALENDAIRES :
+// un congé du 1er au 7 décembre s'y lisait « 7 j » alors que la paie en décomptait 6.
+
+/**
+ * Première période où un calendrier des fériés MANQUANT ne fait plus retomber la paie en jours
+ * calendaires : on exclut au moins les dimanches. Avant, le repli calendaire reste — un mois déjà
+ * arrêté ne se rejoue pas avec une règle postérieure.
+ */
+export const PERIODE_DIMANCHE_TOUJOURS_EXCLU = "2026-12";
+
+/**
+ * Fériés à utiliser pour une période. `undefined` = décompte calendaire (ancien comportement,
+ * réservé aux périodes antérieures à `PERIODE_DIMANCHE_TOUJOURS_EXCLU` sans calendrier).
+ */
+export function feriesPourPeriode(
+  lignes: { date: string; chome?: boolean }[],
+  periode: string,
+): Set<string> | undefined {
+  if (lignes.length) return indexFeries(lignes);
+  return periode >= PERIODE_DIMANCHE_TOUJOURS_EXCLU ? new Set() : undefined;
+}
+
+export interface DecompteAbsence {
+  /** Jours décomptés : ouvrables pour un congé payé, calendaires sinon. */
+  jours: number;
+  calendaires: number;
+  /** Dimanches et fériés chômés compris dans la période — exclus du décompte d'un congé payé. */
+  dimanches: number;
+  feries: number;
+  enOuvrables: boolean;
+  /** Congé payé seulement : le départ tombe un jour non ouvrable (dimanche ou férié). */
+  departNonOuvrable: boolean;
+  /** Congé payé seulement : premier jour de service après le congé. */
+  dateRetour?: string;
+}
+
+/**
+ * Seuls les CONGÉS PAYÉS se comptent en jours ouvrables (décret n°75/28). Une maladie, une
+ * absence ou une mise à pied reste en jours calendaires : leurs plafonds légaux en dépendent.
+ */
+export function decompteAbsence(
+  ev: { type: string; dateDebut: string; dateFin: string },
+  feries: Set<string>,
+  regles?: ReglesOuvrables,
+): DecompteAbsence {
+  const calendaires = ev.dateFin < ev.dateDebut ? 0 : joursCalendaires(ev.dateDebut, ev.dateFin);
+  if (ev.type !== "conge_paye")
+    return { jours: calendaires, calendaires, dimanches: 0, feries: 0, enOuvrables: false, departNonOuvrable: false };
+  let dimanches = 0, nbFeries = 0;
+  for (let d = ev.dateDebut; d <= ev.dateFin; d = decaler(d, 1)) {
+    if (jourSemaine(d) === 0) dimanches++;
+    else if (feries.has(d)) nbFeries++;
+  }
+  const jours = calendaires ? compterOuvrables(ev.dateDebut, ev.dateFin, feries, regles) : 0;
+  return {
+    jours, calendaires, dimanches, feries: nbFeries, enOuvrables: true,
+    departNonOuvrable: calendaires > 0 && prochainJourOuvrable(ev.dateDebut, feries, regles) !== ev.dateDebut,
+    dateRetour: calendaires ? prochainJourOuvrable(decaler(ev.dateFin, 1), feries, regles) : undefined,
+  };
+}
+
+/** « 6 j ouvrables · 7 calendaires, 1 dimanche exclu » — pour un toast ou une infobulle. */
+export function libelleDecompte(d: DecompteAbsence): string {
+  const j = (n: number) => `${n} j`;
+  if (!d.enOuvrables) return `${j(d.jours)} calendaire${d.jours > 1 ? "s" : ""}`;
+  const exclus = [
+    d.dimanches ? `${d.dimanches} dimanche${d.dimanches > 1 ? "s" : ""}` : "",
+    d.feries ? `${d.feries} férié${d.feries > 1 ? "s" : ""}` : "",
+  ].filter(Boolean).join(" et ");
+  return `${j(d.jours)} ouvrable${d.jours > 1 ? "s" : ""}` +
+    (exclus ? ` · ${d.calendaires} calendaires, ${exclus} exclu${d.dimanches + d.feries > 1 ? "s" : ""}` : "");
 }
 
 // Liste des mois "YYYY-MM" couverts par un événement.

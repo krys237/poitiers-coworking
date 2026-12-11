@@ -34,6 +34,42 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow, TableVide } from "@/components/ui/table";
 import { FriseAnnuelle } from "./planning/FriseAnnuelle";
+import { decompteAbsence, libelleDecompte, type DecompteAbsence } from "../../convex/lib/absences";
+import { indexFeries } from "../../convex/lib/congesOuvrables";
+
+/**
+ * Fériés des années autour de la période, pour prévoir le décompte AVANT l'enregistrement.
+ * Le serveur refait le calcul : l'écran ne fait que l'annoncer.
+ */
+function useFeries(periode: string) {
+  const an = +periode.slice(0, 4);
+  const f = useQuery(api.joursFeries.pourCalcul, { anneeDebut: an - 1, anneeFin: an + 1 });
+  return React.useMemo(() => indexFeries(f ?? []), [f]);
+}
+
+/** Jours d'une absence : ouvrables pour un congé payé (dimanches et fériés exclus). */
+function CelluleJours({ d, className }: { d: DecompteAbsence | null; className?: string }) {
+  if (!d || !d.calendaires) return <span className="text-encre-pale">0</span>;
+  const exclus = d.enOuvrables ? d.dimanches + d.feries : 0;
+  return (
+    <span className={className} title={libelleDecompte(d)}>
+      {d.jours}
+      {exclus ? <span className="ml-1 font-sans text-2xs font-normal text-encre-pale">({d.calendaires} cal.)</span> : null}
+    </span>
+  );
+}
+
+/** Avertit d'un départ posé un jour non ouvrable : le décompte part du jour ouvrable suivant. */
+function AvisDecompte({ d }: { d: DecompteAbsence | null }) {
+  if (!d?.enOuvrables || !d.calendaires) return null;
+  return (
+    <p className="col-span-2 rounded-md bg-ocean-brume/40 px-2.5 py-1.5 text-xs text-encre-douce">
+      Décompte : <strong className="text-encre">{libelleDecompte(d)}</strong>
+      {d.dateRetour ? <> · retour le {fmtDate(d.dateRetour)}</> : null}
+      {d.departNonOuvrable ? <><br />Le départ tombe un jour non ouvrable : le congé ne commence à compter qu'au jour ouvrable suivant.</> : null}
+    </p>
+  );
+}
 
 // --- Vocabulaire ----------------------------------------------------------------
 
@@ -60,6 +96,7 @@ export function Planning() {
   const [periode, setPeriode] = React.useState(periodeCourante());
   const { entiteId } = useEntite();
   const entiteIdTyped = entiteId as Id<"entites"> | undefined;
+  const feries = useFeries(periode);
   const vue = useQuery(api.planning.vueMensuelle, entiteIdTyped ? { entiteId: entiteIdTyped, periode } : "skip");
   const ajouter = useMutation(api.planning.ajouterAbsence);
   const modifier = useMutation(api.planning.modifierAbsence);
@@ -204,7 +241,7 @@ export function Planning() {
                     onEnregistrer={async (a) => {
                       const r = await ajouter({ entiteId: entiteIdTyped, employeId: a.employeId as any, type: a.type, dateDebut: a.dateDebut, dateFin: a.dateFin, paye: a.paye, motif: a.motif || undefined });
                       const nom = employes.find((e) => e.employeId === a.employeId)?.nom ?? "";
-                      toast.success(`${TYPE[a.type].label} enregistrée — ${nom}`, { description: `${fmtJours(r.jours)} · ${recale(r.periodes)}` });
+                      toast.success(`${TYPE[a.type].label} enregistrée — ${nom}`, { description: `${libelleDecompte(r.decompte)} · ${recale(r.periodes)}` });
                     }}
                   />
                 )}
@@ -213,7 +250,7 @@ export function Planning() {
                     <TableCell className="whitespace-nowrap text-[13px] font-semibold">{ev.nom}</TableCell>
                     <TableCell><Flag variant={TYPE[ev.type as TypeAbs].variant} size="xs" title={TYPE[ev.type as TypeAbs].aide}>{TYPE[ev.type as TypeAbs].label}</Flag></TableCell>
                     <TableCell className="whitespace-nowrap font-mono text-xs tabular-nums">{fmtDate(ev.dateDebut)} → {fmtDate(ev.dateFin)}</TableCell>
-                    <TableCell numerique className="font-mono text-xs font-semibold">{ev.jours}</TableCell>
+                    <TableCell numerique className="whitespace-nowrap font-mono text-xs font-semibold"><CelluleJours d={ev.decompte ?? null} /></TableCell>
                     <TableCell>{ev.paye ? <Flag variant="renseigne" size="xs">Oui</Flag> : <Flag variant="verrou" size="xs" title="Déduite des jours travaillés">Non — déduite</Flag>}</TableCell>
                     <TableCell className="max-w-[16rem] truncate text-xs text-encre-douce" title={ev.motif}>{ev.motif || <span className="text-encre-pale">—</span>}</TableCell>
                     <TableCell className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -224,7 +261,7 @@ export function Planning() {
                             variant="ghost" size="icon-sm" className="text-encre-pale hover:bg-carmin-clair hover:text-carmin"
                             libelle={<Trash2Icon className="h-3.5 w-3.5" />}
                             titre={`Supprimer cette absence ?`}
-                            consequence={`${TYPE[ev.type as TypeAbs].label} de ${ev.nom} du ${fmtDate(ev.dateDebut)} au ${fmtDate(ev.dateFin)} (${fmtJours(ev.jours)}). La paie des mois ouverts concernés sera recalée.`}
+                            consequence={`${TYPE[ev.type as TypeAbs].label} de ${ev.nom} du ${fmtDate(ev.dateDebut)} au ${fmtDate(ev.dateFin)} (${fmtJours(ev.decompte?.jours ?? ev.jours)}). La paie des mois ouverts concernés sera recalée.`}
                             confirmer="Supprimer"
                             onConfirmer={() => supprimer({ absenceId: ev._id })}
                             succes={(r: any) => `Absence supprimée — ${recale(r.periodes)}`}
@@ -242,7 +279,7 @@ export function Planning() {
                 <TableFooter>
                   <TableRow>
                     <TableCell colSpan={3}>TOTAL · {evenements.length} absence(s)</TableCell>
-                    <TableCell numerique className="font-mono text-xs">{evenements.reduce((s, e) => s + e.jours, 0)}</TableCell>
+                    <TableCell numerique className="font-mono text-xs">{evenements.reduce((s, e) => s + (e.decompte?.jours ?? e.jours), 0)}</TableCell>
                     <TableCell colSpan={3} />
                   </TableRow>
                 </TableFooter>
@@ -342,6 +379,7 @@ export function Planning() {
                 </Champ>
                 <Champ libelle="Du" requis>{(a) => <Input {...a} type="date" required value={edition.dateDebut} onChange={(e) => setEdition({ ...edition, dateDebut: e.target.value })} />}</Champ>
                 <Champ libelle="Au (inclus)" requis>{(a) => <Input {...a} type="date" required value={edition.dateFin} onChange={(e) => setEdition({ ...edition, dateFin: e.target.value })} />}</Champ>
+                <AvisDecompte d={edition.dateDebut && edition.dateFin && edition.dateFin >= edition.dateDebut ? decompteAbsence(edition, feries) : null} />
                 <Champ libelle="Rémunérée" aide="Non = déduite des jours travaillés du mois">
                   {(a) => (
                     <Select value={edition.paye ? "1" : "0"} onValueChange={(v) => setEdition({ ...edition, paye: v === "1" })}>
@@ -379,7 +417,8 @@ function LigneSaisie({
   const [a, setA] = React.useState(vierge);
   const [enCours, setEnCours] = React.useState(false);
   const premier = React.useRef<HTMLButtonElement>(null);
-  const jours = a.dateDebut && a.dateFin && a.dateFin >= a.dateDebut ? Math.round((new Date(a.dateFin).getTime() - new Date(a.dateDebut).getTime()) / 86400e3) + 1 : 0;
+  const feries = useFeries(periode);
+  const decompte = a.dateDebut && a.dateFin && a.dateFin >= a.dateDebut ? decompteAbsence(a, feries) : null;
 
   const vider = () => { setA(vierge()); premier.current?.focus(); };
   const valider = async () => {
@@ -420,7 +459,7 @@ function LigneSaisie({
           <Input type="date" value={a.dateFin} min={a.dateDebut || min} onChange={(e) => setA({ ...a, dateFin: e.target.value })} onKeyDown={k} aria-label="Au inclus (nouvelle absence)" className="h-8 w-[7.6rem] px-1.5 text-2xs" />
         </div>
       </TableCell>
-      <TableCell numerique className={cn(CS, "font-mono text-xs font-semibold")}>{jours || <span className="text-encre-pale">0</span>}</TableCell>
+      <TableCell numerique className={cn(CS, "font-mono text-xs font-semibold")}><CelluleJours d={decompte} />{decompte?.departNonOuvrable ? <span className="block font-sans text-2xs font-normal text-ocre" title="Le décompte commence au jour ouvrable suivant">départ non ouvrable</span> : null}</TableCell>
       <TableCell className={CS}>
         <Select value={a.paye ? "1" : "0"} onValueChange={(v) => setA({ ...a, paye: v === "1" })}>
           <SelectTrigger size="sm" className="h-8 w-28 text-xs" aria-label="Rémunérée (nouvelle absence)"><SelectValue /></SelectTrigger>

@@ -20,8 +20,7 @@ import {
   cleCouple, pourSociete, rattachementsEffectifs, societePrincipale, toutesPourSociete, subitLesRetenues,
   type Rattachement, type Societe,
 } from "./societes";
-import { resumeMois, CONGES_PAR_MOIS_DEFAUT } from "./absences";
-import { indexFeries } from "./congesOuvrables";
+import { resumeMois, CONGES_PAR_MOIS_DEFAUT, feriesPourPeriode } from "./absences";
 import { allocationConge, congePayeDuMois, type ReglesAllocation } from "./allocationConge";
 import { bornesPeriode } from "./periode";
 
@@ -222,9 +221,9 @@ export async function bulletinsPourPeriode(ctx: Ctx, periode: string, entiteId?:
     .query("joursFeries")
     .withIndex("by_annee", (q) => q.eq("annee", anneePeriode))
     .collect();
-  const feries = feriesLignes.length
-    ? indexFeries(feriesLignes.map((f) => ({ date: f.date, chome: f.chome })))
-    : undefined;
+  // Depuis décembre 2026, un calendrier manquant n'exclut plus « rien » : les dimanches restent
+  // hors du décompte des congés (voir `feriesPourPeriode`).
+  const feries = feriesPourPeriode(feriesLignes, periode);
 
   const employes = (entiteId ? await ctx.db.query("employes").withIndex("by_entite_matricule", (q) => q.eq("entiteId", entiteId)).collect() : await ctx.db.query("employes").collect()).filter((e) => e.actif).sort((a, b) => a.nom.localeCompare(b.nom));
   const bulletins: BulletinPeriode[] = [];

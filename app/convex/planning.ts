@@ -1,10 +1,10 @@
-import { query, mutation, QueryCtx, MutationCtx } from "./_generated/server";
+import { query, mutation, internalMutation, QueryCtx, MutationCtx } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import { requireDroit, requireEntiteSiFournie, verifierAppartenanceEntite } from "./lib/authz";
 import { salaireDeBase } from "./lib/paie";
 import { rattachementsEffectifs, type Societe } from "./lib/societes";
-import { resumeMois, joursCalendaires, joursDansMois, periodesTouchees, PAYE_PAR_DEFAUT, CONGES_PAR_MOIS_DEFAUT, TypeAbsence } from "./lib/absences";
+import { resumeMois, joursCalendaires, joursDansMois, periodesTouchees, PAYE_PAR_DEFAUT, CONGES_PAR_MOIS_DEFAUT, TypeAbsence, decompteAbsence, feriesPourPeriode } from "./lib/absences";
 // Planning annuel (lot R1) : decompte en jours OUVRABLES et droit a conge.
 import {
   compterOuvrables, controlerLigne, dateRetour, dernierJourConge, droitConge, indexFeries,
@@ -66,9 +66,15 @@ export const vueMensuelle = query({
       .query("joursFeries")
       .withIndex("by_annee", (q) => q.eq("annee", +periode.slice(0, 4)))
       .collect();
-    const feriesMois = feriesDuMois.length
-      ? indexFeries(feriesDuMois.map((f) => ({ date: f.date, chome: f.chome })))
-      : undefined;
+    const feriesMois = feriesPourPeriode(feriesDuMois, periode);
+    // Le décompte affiché d'un congé payé exclut dimanches et fériés de TOUTES les années qu'il
+    // touche, pas seulement de celle du mois affiché.
+    const feriesAffichage = new Map<string, Set<string>>();
+    const feriesDuConge = async (ev: { dateDebut: string; dateFin: string }) => {
+      const k = `${ev.dateDebut.slice(0, 4)}-${ev.dateFin.slice(0, 4)}`;
+      if (!feriesAffichage.has(k)) feriesAffichage.set(k, await feriesEntre(ctx, ev.dateDebut, ev.dateFin));
+      return feriesAffichage.get(k)!;
+    };
 
     const lignes = [];
     for (const e of employes) {
@@ -78,7 +84,8 @@ export const vueMensuelle = query({
       const s = ss[0];
       lignes.push({
         employeId: e._id, nom: e.nom, societe: e.societe, fonction: e.fonction, dateDebut: e.dateDebut, ...r,
-        evenements: evs.filter((ev) => joursDansMois(ev, periode) > 0).sort((a, b) => a.dateDebut.localeCompare(b.dateDebut)),
+        evenements: await Promise.all(evs.filter((ev) => joursDansMois(ev, periode) > 0).sort((a, b) => a.dateDebut.localeCompare(b.dateDebut))
+          .map(async (ev) => ({ ...ev, decompte: decompteAbsence(ev, await feriesDuConge(ev)) }))),
         paie: s ? { joursTravailles: s.joursTravailles, absencesJours: s.absencesJours } : null,
         // Jours travaillés et absences sont des faits de la PERSONNE : toutes ses sociétés doivent
         // porter le même décompte, sinon le planning n'est pas répercuté partout.
@@ -102,15 +109,12 @@ async function appliquerAuxSaisies(ctx: MutationCtx, employeId: Id<"employes">, 
   // Lot R4 : les congés payés se comptent en jours OUVRABLES, donc il faut le calendrier des
   // fériés. Chargé PAR ANNÉE et mis en cache local — une même mutation peut toucher plusieurs
   // mois, parfois à cheval sur deux années.
-  const feriesParAnnee = new Map<number, Set<string> | undefined>();
-  const feriesDe = async (annee: number) => {
-    if (!feriesParAnnee.has(annee)) {
-      const lignes = await ctx.db.query("joursFeries").withIndex("by_annee", (q) => q.eq("annee", annee)).collect();
-      feriesParAnnee.set(annee, lignes.length
-        ? indexFeries(lignes.map((f) => ({ date: f.date, chome: f.chome })))
-        : undefined);
-    }
-    return feriesParAnnee.get(annee);
+  const feriesParAnnee = new Map<number, { date: string; chome: boolean }[]>();
+  const feriesDe = async (periode: string) => {
+    const annee = +periode.slice(0, 4);
+    if (!feriesParAnnee.has(annee))
+      feriesParAnnee.set(annee, await ctx.db.query("joursFeries").withIndex("by_annee", (q) => q.eq("annee", annee)).collect());
+    return feriesPourPeriode(feriesParAnnee.get(annee)!, periode);
   };
   // Un congé est un fait de la PERSONNE, pas de l'employeur : il se répercute sur la saisie de
   // CHAQUE société qui la rémunère (lot R2 bis). Chacune en tirera son propre bulletin proratisé.
@@ -122,7 +126,7 @@ async function appliquerAuxSaisies(ctx: MutationCtx, employeId: Id<"employes">, 
       ? await ctx.db.query("cloturesPaie").withIndex("by_entite_periode", (q) => q.eq("entiteId", e.entiteId).eq("periode", periode)).unique()
       : await ctx.db.query("cloturesPaie").withIndex("by_periode", (q) => q.eq("periode", periode)).unique();
     if (clos) continue;
-    const r = resumeMois({ employe: e, evenements: evs, periode, congesParMois, feries: await feriesDe(+periode.slice(0, 4)) });
+    const r = resumeMois({ employe: e, evenements: evs, periode, congesParMois, feries: await feriesDe(periode) });
     const toutes = await ctx.db.query("saisiesMensuelles")
       .withIndex("by_employe_periode", (q) => q.eq("employeId", employeId).eq("periode", periode)).collect();
     for (const societe of societes) {
@@ -142,6 +146,29 @@ async function appliquerAuxSaisies(ctx: MutationCtx, employeId: Id<"employes">, 
   return faites;
 }
 
+/** Fériés chômés de toutes les années touchées par une période — vide si aucun calendrier. */
+async function feriesEntre(ctx: QueryCtx, debut: string, fin: string): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let a = +debut.slice(0, 4); a <= +fin.slice(0, 4); a++) {
+    const lignes = await ctx.db.query("joursFeries").withIndex("by_annee", (q) => q.eq("annee", a)).collect();
+    for (const d of indexFeries(lignes)) out.add(d);
+  }
+  return out;
+}
+
+/**
+ * Champs du décompte ouvrable à poser sur une absence (11/12/2026). Un congé payé saisi depuis
+ * l'écran des absences porte désormais ses jours ouvrables et sa date de retour, comme celui
+ * posé depuis la frise : les deux entrées donnent le même chiffre. Toute autre absence les perd.
+ */
+async function champsDecompte(ctx: QueryCtx, ev: { type: string; dateDebut: string; dateFin: string }) {
+  const decompte = decompteAbsence(ev, await feriesEntre(ctx, ev.dateDebut, ev.dateFin));
+  const champs = decompte.enOuvrables
+    ? { joursOuvrables: decompte.jours, dateRetour: decompte.dateRetour }
+    : { joursOuvrables: undefined, dateRetour: undefined };
+  return { decompte, champs };
+}
+
 export const ajouterAbsence = mutation({
   args: {
     entiteId: v.optional(v.id("entites")),
@@ -159,9 +186,10 @@ export const ajouterAbsence = mutation({
     const jours = joursCalendaires(a.dateDebut, a.dateFin);
     const paye = a.paye ?? PAYE_PAR_DEFAUT[a.type as TypeAbsence];
     const entiteId = a.entiteId ?? emp.entiteId;
-    const id = await ctx.db.insert("absences", { entiteId, employeId: a.employeId, type: a.type, dateDebut: a.dateDebut, dateFin: a.dateFin, jours, paye, motif: a.motif });
+    const { decompte, champs } = await champsDecompte(ctx, a);
+    const id = await ctx.db.insert("absences", { entiteId, employeId: a.employeId, type: a.type, dateDebut: a.dateDebut, dateFin: a.dateFin, jours, paye, motif: a.motif, ...champs });
     const periodes = await appliquerAuxSaisies(ctx, a.employeId, periodesTouchees(a));
-    return { id, jours, periodes };
+    return { id, jours, decompte, periodes };
   },
 });
 
@@ -181,13 +209,14 @@ export const modifierAbsence = mutation({
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateDebut) || !/^\d{4}-\d{2}-\d{2}$/.test(dateFin)) throw new ConvexError("Dates au format AAAA-MM-JJ.");
     if (dateFin < dateDebut) throw new ConvexError("La date de fin précède la date de début.");
     const type = patch.type ?? ev.type;
+    const { decompte, champs } = await champsDecompte(ctx, { type, dateDebut, dateFin });
     await ctx.db.patch(absenceId, {
-      type, dateDebut, dateFin, jours: joursCalendaires(dateDebut, dateFin),
+      type, dateDebut, dateFin, jours: joursCalendaires(dateDebut, dateFin), ...champs,
       paye: patch.paye ?? (patch.type ? PAYE_PAR_DEFAUT[type as TypeAbsence] : ev.paye),
       motif: patch.motif === undefined ? ev.motif : patch.motif || undefined,
     });
     const periodes = [...new Set([...periodesTouchees(ev), ...periodesTouchees({ dateDebut, dateFin })])];
-    return { periodes: await appliquerAuxSaisies(ctx, ev.employeId, periodes) };
+    return { decompte, periodes: await appliquerAuxSaisies(ctx, ev.employeId, periodes) };
   },
 });
 
@@ -626,5 +655,25 @@ export const remuneration = query({
       diviseurJournalier: e.joursBase ?? 30,
       rangMois: a.rangMois,
     });
+  },
+});
+
+/**
+ * Reprise du 11/12/2026 — idempotente. Les congés payés saisis depuis l'écran des absences avant
+ * ce jour n'ont pas de décompte ouvrable enregistré : on le pose. Seuls `joursOuvrables` et
+ * `dateRetour` sont écrits ; aucune saisie de paie n'est recalculée (la paie le faisait déjà).
+ */
+export const completerDecompteConges = internalMutation({
+  args: { appliquer: v.optional(v.boolean()) },
+  handler: async (ctx, { appliquer }) => {
+    const conges = (await ctx.db.query("absences").collect())
+      .filter((a) => a.type === "conge_paye" && a.joursOuvrables === undefined);
+    const faits = [];
+    for (const a of conges) {
+      const { decompte, champs } = await champsDecompte(ctx, a);
+      if (appliquer) await ctx.db.patch(a._id, champs);
+      faits.push({ id: a._id, du: a.dateDebut, au: a.dateFin, calendaires: a.jours, ouvrables: decompte.jours, retour: decompte.dateRetour });
+    }
+    return { applique: !!appliquer, conges: faits };
   },
 });
