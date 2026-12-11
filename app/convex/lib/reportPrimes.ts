@@ -15,6 +15,29 @@
 // supplémentaires, sanctions, absences, dettes de soins, acompte, gratification, et
 // l'augmentation d'ancienneté de l'année (indicative).
 
+// Correctif du 11/12/2026 : poser une absence sur un mois sans saisie CRÉE une saisie (le planning
+// y écrit les jours travaillés), aux primes vides. Elle bloquait le report : un congé posé à
+// l'avance pour janvier faisait tomber à 0 les primes de janvier. Une telle saisie porte désormais
+// `issueDuPlanning` tant que la RH ne l'a pas enregistrée : elle fournit les jours travaillés, le
+// report fournit les primes ; et elle n'est jamais prise pour « la dernière saisie » à reporter.
+
+/** Saisie créée par le planning (jours travaillés seuls), jamais enregistrée par la RH. */
+export const estIssueDuPlanning = (s?: { issueDuPlanning?: boolean } | null): boolean =>
+  s?.issueDuPlanning === true;
+
+/** Le report s'applique-t-il à ce couple ce mois-ci ? Sans saisie, ou avec une saisie du planning. */
+export const reportApplicable = (saisieDuMois?: { issueDuPlanning?: boolean } | null): boolean =>
+  !saisieDuMois || estIssueDuPlanning(saisieDuMois);
+
+/** Saisie du mois complétée par le report : jours du planning, primes du dernier mois saisi. */
+export function saisieAvecReport<T extends object>(
+  saisieDuMois: T | null | undefined,
+  report: Report | null,
+): Partial<T> | undefined {
+  if (!report) return saisieDuMois ?? undefined;
+  return { ...(saisieDuMois ?? {}), ...(report.valeurs as Partial<T>) };
+}
+
 /** Les champs de `saisiesMensuelles` repris d'un mois sur l'autre. */
 export const CHAMPS_REPORTES = [
   "transport", "primeAssiduite", "indemniteLogement",
@@ -45,6 +68,7 @@ export function reportPrimes<T extends { periode: string }>(
   const parMois = new Map<string, T[]>();
   for (const l of anterieures) {
     if (!(l.periode < periode)) continue;
+    if (estIssueDuPlanning(l as { issueDuPlanning?: boolean })) continue;
     parMois.set(l.periode, [...(parMois.get(l.periode) ?? []), l]);
   }
   for (const mois of [...parMois.keys()].sort().reverse()) {

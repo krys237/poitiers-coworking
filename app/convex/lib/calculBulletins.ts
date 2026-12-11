@@ -14,7 +14,7 @@ import { Doc, Id } from "../_generated/dataModel";
 import { rubriquesPourPeriode } from "../rubriques";
 import { statutDocument } from "./immatriculation";
 import { rubriquesDeLaSaisie } from "./rubriques";
-import { reportPrimes, type Report } from "./reportPrimes";
+import { reportApplicable, reportPrimes, saisieAvecReport, type Report } from "./reportPrimes";
 import { baremeDepuisDocument, computeBulletin, SaisieMois, Bareme, LigneGain, LigneCotisation, Extras, DetailsBulletin } from "./paie";
 import {
   cleCouple, pourSociete, rattachementsEffectifs, societePrincipale, toutesPourSociete, subitLesRetenues,
@@ -245,12 +245,12 @@ export async function bulletinsPourPeriode(ctx: Ctx, periode: string, entiteId?:
       const saisieDuMois = pourSociete(saisies, rat.societe, principale);
       // Report des primes (08/12/2026) : sans saisie ce mois-ci, les montants de la dernière.
       let report: Report | null = null;
-      if (!saisieDuMois && bareme.primesReportees) {
+      if (reportApplicable(saisieDuMois) && bareme.primesReportees) {
         anterieures ??= await ctx.db.query("saisiesMensuelles")
           .withIndex("by_employe_periode", (q) => q.eq("employeId", e._id).lt("periode", periode)).collect();
         report = reportPrimes(anterieures, periode, (l) => pourSociete(l, rat.societe, principale));
       }
-      const saisie = saisieDuMois ?? (report ? (report.valeurs as Partial<typeof saisies[number]>) : undefined);
+      const saisie = saisieAvecReport<typeof saisies[number]>(saisieDuMois, report);
       const s: SaisieMois = {
         ...SAISIE_VIDE, ...(saisie ?? {}),
         primeAssiduite: saisie?.primeAssiduite ?? 0, indemniteLogement: saisie?.indemniteLogement ?? 0, absences: saisie?.absences ?? 0,

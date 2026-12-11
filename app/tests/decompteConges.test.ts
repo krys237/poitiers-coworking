@@ -81,6 +81,23 @@ console.log("Calendrier des fériés manquant");
   verifie("un férié non chômé n'est pas exclu", feriesPourPeriode([{ date: "2027-03-26", chome: false }], "2027-03")?.has("2027-03-26") === false);
 }
 
+console.log("Calendrier 2027 et fêtes civiles un dimanche (loi n°73/5, art. 2)");
+{
+  const f27 = feriesParDefaut(2027);
+  const dates = f27.map((f) => f.date).sort();
+  verifie("2027 : 8 fériés par défaut (aucune fête civile un dimanche)", f27.length === 8, dates);
+  verifie("2027 : Vendredi Saint le 26/03, Ascension le 06/05",
+    dates.includes("2027-03-26") && dates.includes("2027-05-06"), dates);
+  verifie("2027 : Assomption le dimanche 15/08, sans lendemain (fête religieuse, art. 3)",
+    dates.includes("2027-08-15") && !dates.includes("2027-08-16"), dates);
+  const f23 = feriesParDefaut(2023);
+  verifie("2023 : 1er janvier un dimanche → lundi 2 janvier chômé",
+    f23.some((f) => f.date === "2023-01-02" && f.chome !== false), f23.map((f) => f.date));
+  const f33 = feriesParDefaut(2033);
+  // 2033 : 1er mai un dimanche → lundi 2 mai
+  verifie("2033 : Fête du Travail un dimanche → lundi 2 mai", f33.some((f) => f.date === "2033-05-02"), f33.map((f) => f.date));
+}
+
 if (echecs) {
   console.error(`\n${echecs} test(s) en échec`);
   process.exit(1);

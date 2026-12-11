@@ -491,6 +491,9 @@ export default defineSchema({
     primeRendement: v.optional(v.number()),
     indemniteOutillage: v.optional(v.number()),
     gratification: v.optional(v.number()),
+    // Créée par le planning (jours travaillés seuls) et jamais enregistrée par la RH : le report
+    // des primes s'y applique encore (lib/reportPrimes, 11/12/2026). Effacé au premier enregistrement.
+    issueDuPlanning: v.optional(v.boolean()),
   })
     .index("by_periode", ["periode"])
     .index("by_employe_periode", ["employeId", "periode"])

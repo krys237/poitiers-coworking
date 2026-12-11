@@ -1,5 +1,5 @@
 // Report des primes d'un mois sur l'autre : `npm run test:report`
-import { CHAMPS_REPORTES, reportPrimes } from "../convex/lib/reportPrimes.ts";
+import { CHAMPS_REPORTES, estIssueDuPlanning, reportApplicable, reportPrimes, saisieAvecReport } from "../convex/lib/reportPrimes.ts";
 
 let echecs = 0;
 const check = (nom: string, cond: boolean, d?: unknown) => {
@@ -37,6 +37,30 @@ check("les montants nuls ou invalides ne sont pas repris",
   Object.keys(reportPrimes([{ periode: "2026-11", societe: "SGC", transport: 0, primeLait: NaN, primePanier: -5 }], "2026-12", sgc)!.valeurs).length === 0);
 check("la liste des champs reportés ne contient que des primes, l'ancienneté et la mutuelle",
   !CHAMPS_REPORTES.some((c) => ["joursTravailles", "heuresSup", "acompte", "sanctions", "absences", "gratification", "dettesSoins"].includes(c)));
+
+// --- Saisie créée par le planning (11/12/2026) ---------------------------------------
+// Un congé posé à l'avance pour janvier créait une saisie aux primes vides, qui bloquait le report.
+{
+  const nov = { periode: "2026-11", transport: 15000, primeAssiduite: 10000, joursTravailles: 30 };
+  const decPlanning = { periode: "2026-12", transport: 0, primesVariables: 0, joursTravailles: 24, issueDuPlanning: true };
+  const decRh = { periode: "2026-12", transport: 0, primeAssiduite: 0, joursTravailles: 24 };
+  check("une saisie du planning laisse passer le report", reportApplicable(decPlanning) && estIssueDuPlanning(decPlanning));
+  check("une saisie enregistrée par la RH le bloque", !reportApplicable(decRh));
+  check("sans saisie, le report s'applique", reportApplicable(undefined));
+
+  const r = reportPrimes([nov], "2026-12", (l) => l[0]);
+  const fusion = saisieAvecReport(decPlanning, r) as Record<string, number>;
+  check("fusion : primes du report, jours du planning",
+    fusion.transport === 15000 && fusion.primeAssiduite === 10000 && fusion.joursTravailles === 24, fusion);
+  check("saisie RH sans report : intacte", saisieAvecReport(decRh, null) === decRh);
+
+  const janv = reportPrimes([nov, decPlanning], "2027-01", (l) => l[0]);
+  check("la saisie du planning n'est jamais « la dernière saisie » : janvier reprend novembre",
+    janv?.de === "2026-11" && janv.valeurs.transport === 15000, janv);
+  const janvRh = reportPrimes([nov, decRh], "2027-01", (l) => l[0]);
+  check("une saisie RH à zéro reste, elle, la référence (prime retirée volontairement)",
+    janvRh?.de === "2026-12" && janvRh.valeurs.transport === undefined, janvRh);
+}
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); }
 else console.log("\nTous les tests passent.");

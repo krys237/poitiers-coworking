@@ -103,5 +103,33 @@ export const FERIES_A_SAISIR = ["Aïd el-Fitr (Djouldé Soumaé)", "Aïd el-Adha
  * Chaque date reste décochable dans l'écran : le décompte est configurable au niveau du barème.
  */
 export function feriesParDefaut(annee: number): JourFerie[] {
-  return [...feriesFixesDeLAnnee(annee), ...feriesPascauxDeLAnnee(annee)];
+  const base = [...feriesFixesDeLAnnee(annee), ...feriesPascauxDeLAnnee(annee)];
+  return [...base, ...lendemainsDeFetesCiviles(base)];
+}
+
+/** Les 4 fêtes légales CIVILES (loi n°73/5 du 7 décembre 1973, art. 2). Les autres sont religieuses. */
+export const FETES_CIVILES = ["Jour de l'An", "Fête de la Jeunesse", "Fête du Travail", "Fête Nationale"];
+
+/**
+ * Loi n°73/5, art. 2 : « lorsqu'une fête légale civile est célébrée un dimanche ou un jour férié,
+ * le jour consécutif est assimilé à cette fête du point de vue des conditions de travail et de
+ * rémunération » — il est donc chômé. Recherche du 11/12/2026.
+ *
+ * Rien de tel pour les fêtes RELIGIEUSES (art. 3) : le lendemain n'est férié que sur arrêté
+ * présidentiel, et « non chômé ». Il se saisit alors à la main (Décréter un férié).
+ */
+export function lendemainsDeFetesCiviles(feries: JourFerie[]): JourFerie[] {
+  const dates = new Set(feries.map((f) => f.date));
+  const out: JourFerie[] = [];
+  for (const f of feries) {
+    if (!f.libelle || !FETES_CIVILES.includes(f.libelle)) continue;
+    const dimanche = new Date(versT(f.date)).getUTCDay() === 0;
+    const surUnFerie = feries.some((g) => g !== f && g.date === f.date);
+    if (!dimanche && !surUnFerie) continue;
+    let d = decaler(f.date, 1);
+    while (dates.has(d)) d = decaler(d, 1);
+    dates.add(d);
+    out.push({ date: d, libelle: `${f.libelle} (lendemain, loi 73/5 art. 2)`, chome: true });
+  }
+  return out;
 }

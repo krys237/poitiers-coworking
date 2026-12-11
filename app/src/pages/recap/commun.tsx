@@ -38,6 +38,7 @@ import { GrilleTuiles, Tuile } from "@/components/app/tuile";
 import { Montant } from "@/components/app/montant";
 import type { EmployeFiche } from "@/components/app/fiche-employe";
 import { ecrireBrouillonRecap, lireBrouillonRecap } from "@/lib/brouillonRecap";
+import { CHAMPS_REPORTES, estIssueDuPlanning } from "../../../convex/lib/reportPrimes";
 
 // --- Champs de saisie du mois -------------------------------------------------
 
@@ -208,9 +209,15 @@ export function useBrouillon(recap: RecapPaie, periode: string) {
     [bulletins],
   );
 
+  // Une saisie créée par le planning (jours seuls) laisse passer le report pour les primes,
+  // comme le fait le serveur (`lib/reportPrimes.reportApplicable`).
   const serveur = React.useCallback(
-    (id: string, c: Champ): number | undefined =>
-      (saisies?.[id] as Partial<Valeurs> | undefined)?.[c] ?? (saisies?.[id] ? undefined : reports[id]?.[c]),
+    (id: string, c: Champ): number | undefined => {
+      const s = saisies?.[id] as (Partial<Valeurs> & { issueDuPlanning?: boolean }) | undefined;
+      const r = reports[id];
+      if (r && estIssueDuPlanning(s) && (CHAMPS_REPORTES as readonly string[]).includes(c)) return r[c] ?? s?.[c];
+      return s?.[c] ?? (s ? undefined : r?.[c]);
+    },
     [saisies, reports],
   );
 
@@ -348,7 +355,8 @@ export function useBrouillon(recap: RecapPaie, periode: string) {
 
   /** Le mois de la saisie reprise pour ce couple, s'il n'a pas encore de saisie propre. */
   const reporteDe = React.useCallback(
-    (id: string): string | null => (saisies?.[id] ? null : bulletins.find((b) => b.cle === id)?.report?.de ?? null),
+    (id: string): string | null =>
+      (saisies?.[id] && !estIssueDuPlanning(saisies[id] as { issueDuPlanning?: boolean }) ? null : bulletins.find((b) => b.cle === id)?.report?.de ?? null),
     [saisies, bulletins],
   );
 

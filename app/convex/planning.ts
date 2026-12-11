@@ -138,6 +138,7 @@ async function appliquerAuxSaisies(ctx: MutationCtx, employeId: Id<"employes">, 
       else await ctx.db.insert("saisiesMensuelles", {
         entiteId: e.entiteId,
         employeId, periode, societe, joursTravailles: r.joursTravailles, absencesJours: r.absencesNonPayees,
+        issueDuPlanning: true,
         sanctions: 0, primesVariables: 0, transport: 0, heuresSup: 0, anciennete: 0, mutuellePct: 0, dettesSoins: 0, acompte: 0,
       });
     }
@@ -675,5 +676,29 @@ export const completerDecompteConges = internalMutation({
       faits.push({ id: a._id, du: a.dateDebut, au: a.dateFin, calendaires: a.jours, ouvrables: decompte.jours, retour: decompte.dateRetour });
     }
     return { applique: !!appliquer, conges: faits };
+  },
+});
+
+/**
+ * Reprise du 11/12/2026 — idempotente, simulation par défaut. Marque `issueDuPlanning` les saisies
+ * qu'a créées le planning et que la RH n'a jamais enregistrées, pour que le report des primes s'y
+ * applique. Reconnues à leur forme : l'enregistrement par la RH pose TOUJOURS `primeAssiduite`,
+ * `indemniteLogement` et `absences` (payroll.saisirMois) ; le planning jamais, et il met
+ * tous les montants à 0. Bornée aux périodes du report (décembre 2026 et après) : un mois
+ * antérieur n'a jamais reporté, on n'y change rien.
+ */
+export const marquerSaisiesIssuesDuPlanning = internalMutation({
+  args: { appliquer: v.optional(v.boolean()) },
+  handler: async (ctx, { appliquer }) => {
+    const MONTANTS = ["sanctions", "primesVariables", "transport", "heuresSup", "anciennete", "mutuellePct", "dettesSoins", "acompte"] as const;
+    const OPTIONNELS = ["primeAssiduite", "indemniteLogement", "absences", "ancienneteSeparee", "primeSalissure", "primePanier", "primeLait",
+      "indemniteRepresentation", "indemniteVehicule", "primeCaisse", "primeRendement", "indemniteOutillage", "gratification"] as const;
+    const lignes = (await ctx.db.query("saisiesMensuelles").collect()).filter((s) =>
+      s.periode >= "2026-12" && s.issueDuPlanning === undefined
+      && MONTANTS.every((c) => s[c] === 0) && OPTIONNELS.every((c) => s[c] === undefined));
+    if (appliquer) for (const s of lignes) await ctx.db.patch(s._id, { issueDuPlanning: true });
+    const noms = new Map<string, string>();
+    for (const s of lignes) if (!noms.has(String(s.employeId))) noms.set(String(s.employeId), (await ctx.db.get(s.employeId))?.nom ?? "?");
+    return { applique: !!appliquer, saisies: lignes.map((s) => ({ employe: noms.get(String(s.employeId)), periode: s.periode, societe: s.societe ?? null, joursTravailles: s.joursTravailles })) };
   },
 });

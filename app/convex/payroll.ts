@@ -189,7 +189,8 @@ export const saisirMois = mutation({
       .withIndex("by_employe_periode", (q) => q.eq("employeId", employeId).eq("periode", periode)).collect();
     const existant = pourSociete(toutes, societe, principale);
     const v2 = { ...valeurs, primeAssiduite: valeurs.primeAssiduite ?? 0, indemniteLogement: valeurs.indemniteLogement ?? 0, absences: valeurs.absences ?? 0 };
-    if (existant) await ctx.db.patch(existant._id, { ...v2, societe });
+    // Enregistrée par la RH : la saisie n'est plus « issue du planning », le report ne s'y applique plus.
+    if (existant) await ctx.db.patch(existant._id, { ...v2, societe, issueDuPlanning: undefined });
     else await ctx.db.insert("saisiesMensuelles", { entiteId: entiteId ?? employe.entiteId, employeId, periode, societe, ...v2 });
   },
 });
