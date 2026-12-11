@@ -2,7 +2,7 @@
 // Vérifie le calcul contre les formules du classeur de la RH « TABLEAUX MEDECINS » et les
 // arbitrages du 11/12/2026 (30 % d'espèces pour tous, labo non imposable, CCEI calculé).
 import {
-  calculerHonoraires, cleFactureParDefaut, controlerHonoraires, finDeMois, ligneAttestation,
+  calculerHonoraires, cleFactureParDefaut, figureALAttestation, controlerHonoraires, finDeMois, ligneAttestation,
   numeroFacture, repartition, tauxEffectifHonoraires, totaliser, type FicheHonoraires,
 } from "../convex/lib/honorairesMedecins.ts";
 
@@ -65,6 +65,9 @@ console.log("Attestation de retenues");
   verifie("net à payer de l'attestation = chèque CCEI (relevé bancaire = déclaration)", a.netAPayer === repartition(f, c).ccei);
   verifie("clé de facture : titres ignorés, accents retirés",
     cleFactureParDefaut("MME FOGANG NGUEDJIO") === "FOGANG" && cleFactureParDefaut("M. MVOGO") === "MVOGO" && cleFactureParDefaut("Dr Éboa") === "EBOA");
+  verifie("attestation : médecins réglés par la société seulement",
+    figureALAttestation({ reglement: "societe", categorie: "médecin" }) && !figureALAttestation({ reglement: "societe", categorie: "commission" })
+    && !figureALAttestation({ reglement: "momo", categorie: "externe" }));
   verifie("clé de facture saisie sur la fiche", numeroFacture("2026-11", { nom: "DR TEKO DEDE", cleFacture: "nana judicael" }) === "11/NANA JUDICAEL/2026");
 }
 

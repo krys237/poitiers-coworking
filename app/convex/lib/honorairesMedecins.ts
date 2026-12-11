@@ -190,6 +190,13 @@ export interface LigneAttestation {
   netAPayer: number;
 }
 
+/**
+ * L'attestation ne porte que les médecins réglés par la société : ni les commissions (CAMRAIL,
+ * BICEC, DPS), ni les externes et prescripteurs payés par OM/MoMo — comme dans le classeur.
+ */
+export const figureALAttestation = (f: { reglement: Reglement; categorie?: string }) =>
+  f.reglement === "societe" && f.categorie?.toLowerCase() !== "commission";
+
 export function ligneAttestation(periode: string, fiche: FicheHonoraires, c: CalculHonoraires): LigneAttestation {
   return {
     nom: fiche.nom, niu: fiche.niu?.trim() ?? "",

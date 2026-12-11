@@ -16,7 +16,7 @@ import { AlertTriangleIcon, DownloadIcon, LockIcon, PencilIcon, PlusIcon, Printe
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import {
-  CAC_PCT, PART_ESPECES_IMPOSABLE_PCT, TAUX_HONORAIRES, calculerHonoraires, cleFactureParDefaut, tauxEffectifHonoraires,
+  CAC_PCT, PART_ESPECES_IMPOSABLE_PCT, TAUX_HONORAIRES, calculerHonoraires, cleFactureParDefaut, figureALAttestation, tauxEffectifHonoraires,
 } from "../../convex/lib/honorairesMedecins";
 import { useEntite } from "@/app/EntiteActive";
 import { libellePeriode, messageErreur, num, periodeCourante } from "@/lib/format";
@@ -80,6 +80,7 @@ export function HonorairesMedecins() {
 
   const lignes = etat?.lignes ?? [];
   const saisies = lignes.filter((l) => l.calcul.revenuTotal || l.calcul.dette);
+  const declares = saisies.filter((l) => figureALAttestation(l.fiche));
   const t = etat?.totaux;
   const cloture = !!etat?.cloture;
 
@@ -87,7 +88,7 @@ export function HonorairesMedecins() {
     if (onglet === "attestation") {
       telechargerCsv(`attestation-retenues-${periode}.csv`, [
         ["N°", "Nom", "NIU", "N° facture", "Date facture", "Revenu imposable", "Taux (%)", "Base retenue", "CAC", "Total retenue", "Net à payer"],
-        ...saisies.map((l, i) => { const a = l.attestation; return [i + 1, a.nom, a.niu, a.numeroFacture, a.dateFacture, a.revenuImposable, a.tauxBase, a.baseRetenue, a.cac, a.totalRetenue, a.netAPayer]; }),
+        ...declares.map((l, i) => { const a = l.attestation; return [i + 1, a.nom, a.niu, a.numeroFacture, a.dateFacture, a.revenuImposable, a.tauxBase, a.baseRetenue, a.cac, a.totalRetenue, a.netAPayer]; }),
       ]);
     } else if (onglet === "repartition") {
       telechargerCsv(`repartition-honoraires-${periode}.csv`, [
@@ -174,7 +175,7 @@ export function HonorairesMedecins() {
             ) : onglet === "repartition" ? (
               <TableauRepartition lignes={saisies} totaux={t} onImprimer={() => setImpression({ type: "repartition" })} />
             ) : onglet === "attestation" ? (
-              <TableauAttestation lignes={saisies} onImprimer={() => setImpression({ type: "attestation" })} />
+              <TableauAttestation lignes={declares} onImprimer={() => setImpression({ type: "attestation" })} />
             ) : (
               <Referentiel fiches={fiches ?? []} entiteId={entiteIdTyped} />
             )}
@@ -191,7 +192,7 @@ export function HonorairesMedecins() {
               ))
             : impression.type === "repartition"
               ? <DocRepartition lignes={saisies} totaux={t} periode={periode} societe={etat.societe} valide={cloture} />
-              : <DocAttestation lignes={saisies} periode={periode} societe={etat.societe} valide={cloture} />}
+              : <DocAttestation lignes={declares} periode={periode} societe={etat.societe} valide={cloture} />}
         </div>
       ) : null}
 
