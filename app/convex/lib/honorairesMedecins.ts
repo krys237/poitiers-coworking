@@ -259,3 +259,64 @@ export function totaliser(lignes: { calcul: CalculHonoraires; repartition: Repar
   }
   return t;
 }
+
+// ---------------------------------------------------------------------------
+// Coupon — mise en page en compartiments (RH, 11/12/2026)
+// ---------------------------------------------------------------------------
+//
+// « Il faut compartimenter comme sur son modèle pour ne pas perdre les médecins » : en tête, ce
+// que le médecin reconnaît — son ÉTAT, son SCANNER, son LABO, chacun à part —, puis seulement le
+// détail de l'impôt, puis le reste à payer et la façon dont il est réglé.
+
+export interface CompartimentsCoupon {
+  revenuMensuel: { libelle: string; montant: number }[];
+  totalRevenu: number;
+  detail: CalculHonoraires["lignes"];
+  totalDetail: { montant: number; imposable: number; impotPrincipal: number; cac: number };
+  impot: number;
+  dette: number;
+  resteAPayer: number;
+  reglement: { libelle: string; montant: number }[];
+}
+
+export function compartimentsCoupon(c: CalculHonoraires, r: Repartition, fiche: Pick<FicheHonoraires, "payeur">): CompartimentsCoupon {
+  const revenuMensuel = [
+    { libelle: "État", montant: c.etat },
+    { libelle: "Scanner", montant: c.scanner },
+    { libelle: "Labo assurance", montant: c.labo },
+    ...(c.commission ? [{ libelle: "Commission", montant: c.commission }] : []),
+  ];
+  // Le détail garde toujours ses quatre lignes de base, même à zéro : le médecin retrouve la
+  // même grille chaque mois. La commission n'apparaît que si elle existe.
+  const base = ["Revenu assurances", `Revenu espèces (${PART_ESPECES_IMPOSABLE_PCT} % imposable)`, "Scanner", "Labo Biodiagnostics (non imposable)"];
+  const detail = base.map((libelle) => c.lignes.find((l) => l.libelle === libelle)
+    ?? { libelle, montant: 0, imposable: 0, impotPrincipal: 0, cac: 0 });
+  const commission = c.lignes.find((l) => l.libelle === "Commission");
+  if (commission) detail.push(commission);
+  const reglement = [
+    ...(r.ccei ? [{ libelle: "Chèque CCEI", montant: r.ccei }] : []),
+    ...(r.sesame ? [{ libelle: "SESAME", montant: r.sesame }] : []),
+    ...(r.sofina ? [{ libelle: "SOFINA", montant: r.sofina }] : []),
+    ...(r.momo ? [{ libelle: "OM / MoMo", montant: r.momo }] : []),
+  ];
+  if (!reglement.length) reglement.push({ libelle: fiche.payeur ?? "Règlement", montant: 0 });
+  return {
+    revenuMensuel, totalRevenu: c.revenuTotal, detail,
+    totalDetail: { montant: c.revenuTotal, imposable: c.imposable, impotPrincipal: c.impotPrincipal, cac: c.cac },
+    impot: c.impot, dette: c.dette, resteAPayer: c.net, reglement,
+  };
+}
+
+const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+export const moisLisible = (periode: string) => `${MOIS[+periode.slice(5, 7) - 1]} ${periode.slice(0, 4)}`;
+
+/** « Coupon-honoraires_AMBANI_2026-11.pdf » */
+export const nomFichierCoupon = (periode: string, fiche: Pick<FicheHonoraires, "nom" | "cleFacture">) =>
+  `Coupon-honoraires_${(fiche.cleFacture?.trim() || cleFactureParDefaut(fiche.nom)).replace(/[^A-Za-z0-9]+/g, "-")}_${periode}.pdf`;
+
+/** Le message qui accompagne le coupon (légende WhatsApp, corps de l'e-mail). */
+export function messageCoupon(periode: string, nom: string, net: number, societe: string): string {
+  const montant = Math.round(net).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return `Bonjour ${nom},\n\nVeuillez trouver ci-joint votre coupon d'honoraires de ${moisLisible(periode)}.\n` +
+    `Reste à payer : ${montant} FCFA.\n\n${societe}`.trim();
+}

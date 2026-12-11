@@ -10,9 +10,9 @@
 // Le coupon d'un médecin s'imprime depuis sa ligne ; tous les coupons, depuis l'en-tête.
 
 import * as React from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
-import { AlertTriangleIcon, DownloadIcon, LockIcon, PencilIcon, PlusIcon, PrinterIcon, UnlockIcon } from "lucide-react";
+import { AlertTriangleIcon, DownloadIcon, FileDownIcon, Loader2Icon, LockIcon, PencilIcon, PlusIcon, PrinterIcon, SendIcon, UnlockIcon } from "lucide-react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import {
@@ -37,6 +37,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow, TableVide } from "@/components/ui/table";
 import { Feuille, EnTeteDocument, TableauDocument, MentionDocument } from "@/components/documents/feuille";
+import { telechargerPdf } from "@/components/app/bouton-pdf";
 
 type Onglet = "saisie" | "repartition" | "attestation" | "medecins";
 const CHAMPS = [
@@ -44,7 +45,7 @@ const CHAMPS = [
   ["labo", "Labo Biodiag."], ["commission", "Commission"], ["dette", "Dette / acompte"],
 ] as const;
 type Champ = (typeof CHAMPS)[number][0];
-type Impression = { type: "coupons"; ids: string[] } | { type: "attestation" } | { type: "repartition" } | null;
+type Impression = { type: "attestation" } | { type: "repartition" } | null;
 
 const fmtDate = (s: string) => new Date(s + "T00:00:00").toLocaleDateString("fr-FR");
 const tauxLisible = (t: number) => `${String(tauxEffectifHonoraires(t)).replace(".", ",")} %`;
@@ -68,6 +69,19 @@ export function HonorairesMedecins() {
   const rouvrir = useMutation(api.honorairesMedecins.rouvrir);
   const [impression, setImpression] = React.useState<Impression>(null);
   const [reouverture, setReouverture] = React.useState<string | null>(null);
+  const pdfCoupons = useAction(api.honorairesPdf.pdfCoupons);
+  const [aEnvoyer, setAEnvoyer] = React.useState<string[] | null>(null);
+  const [telechargement, setTelechargement] = React.useState<string | null>(null);
+  // Un coupon (un médecin) ou tous : le PDF est fabriqué côté serveur, au même gabarit que l'envoi.
+  const telecharger = async (ids?: string[]) => {
+    setTelechargement(ids?.[0] ?? "tous");
+    try {
+      const r = await pdfCoupons({ entiteId: entiteIdTyped, periode, medecinIds: ids as Id<"medecins">[] | undefined });
+      telechargerPdf(r.pdf, r.nomFichier);
+      toast.success(r.coupons > 1 ? `${r.coupons} coupons` : "Coupon téléchargé", { description: r.nomFichier });
+    } catch (e) { toast.error("Coupon impossible", { description: messageErreur(e) }); }
+    finally { setTelechargement(null); }
+  };
 
   // On imprime APRÈS le rendu de la zone d'impression, puis on la retire.
   React.useEffect(() => {
@@ -118,8 +132,11 @@ export function HonorairesMedecins() {
             <>
               <SelecteurPeriode valeur={periode} onChange={setPeriode} />
               <Button variant="outline" size="sm" disabled={!saisies.length || onglet === "medecins"} onClick={exporter}><DownloadIcon /> CSV</Button>
-              <Button variant="outline" size="sm" disabled={!saisies.length} onClick={() => setImpression({ type: "coupons", ids: saisies.map((l) => String(l.medecinId)) })}>
-                <PrinterIcon /> Tous les coupons
+              <Button variant="outline" size="sm" disabled={!saisies.length || !!telechargement} onClick={() => void telecharger()}>
+                {telechargement === "tous" ? <Loader2Icon className="animate-spin" /> : <FileDownIcon />} Tous les coupons
+              </Button>
+              <Button variant="outline" size="sm" disabled={!saisies.length} onClick={() => setAEnvoyer(saisies.map((l) => String(l.medecinId)))}>
+                <SendIcon /> Envoyer les coupons
               </Button>
               {cloture ? (
                 <Button variant="outline" size="sm" onClick={() => setReouverture("")}><UnlockIcon /> Rouvrir</Button>
@@ -171,7 +188,7 @@ export function HonorairesMedecins() {
 
             {onglet === "saisie" ? (
               <TableauSaisie lignes={lignes} periode={periode} cloture={cloture} entiteId={entiteIdTyped}
-                onCoupon={(id) => setImpression({ type: "coupons", ids: [id] })} totaux={t} />
+                onTelecharger={(id) => void telecharger([id])} onEnvoyer={(id) => setAEnvoyer([id])} enCours={telechargement} totaux={t} />
             ) : onglet === "repartition" ? (
               <TableauRepartition lignes={saisies} totaux={t} onImprimer={() => setImpression({ type: "repartition" })} />
             ) : onglet === "attestation" ? (
@@ -186,14 +203,15 @@ export function HonorairesMedecins() {
       {/* Zone d'impression : coupons (un par page), répartition ou attestation. */}
       {impression && etat ? (
         <div className="hidden print:block">
-          {impression.type === "coupons"
-            ? lignes.filter((l) => impression.ids.includes(String(l.medecinId))).map((l) => (
-                <Coupon key={String(l.medecinId)} l={l} periode={periode} societe={etat.societe} valide={cloture} />
-              ))
-            : impression.type === "repartition"
+          {impression.type === "repartition"
               ? <DocRepartition lignes={saisies} totaux={t} periode={periode} societe={etat.societe} valide={cloture} />
               : <DocAttestation lignes={declares} periode={periode} societe={etat.societe} valide={cloture} />}
         </div>
+      ) : null}
+
+      {aEnvoyer && etat ? (
+        <DialogueEnvoi lignes={saisies.filter((l) => aEnvoyer.includes(String(l.medecinId)))} periode={periode}
+          entiteId={entiteIdTyped} valide={cloture} onFermer={() => setAEnvoyer(null)} />
       ) : null}
 
       <Dialog open={reouverture !== null} onOpenChange={(o) => { if (!o) setReouverture(null); }}>
@@ -218,9 +236,11 @@ export function HonorairesMedecins() {
 
 // --- Saisie du mois --------------------------------------------------------------
 
-function TableauSaisie({ lignes, periode, cloture, entiteId, onCoupon, totaux }: {
-  lignes: any[]; periode: string; cloture: boolean; entiteId?: Id<"entites">; onCoupon: (id: string) => void; totaux: any;
-}) {
+type ActionsCoupon = { onTelecharger: (id: string) => void; onEnvoyer: (id: string) => void; enCours: string | null };
+
+function TableauSaisie({ lignes, periode, cloture, entiteId, totaux, ...actions }: {
+  lignes: any[]; periode: string; cloture: boolean; entiteId?: Id<"entites">; totaux: any;
+} & ActionsCoupon) {
   if (!lignes.length) return <p className="rounded-xl border border-dashed border-filet px-4 py-6 text-center text-sm text-encre-pale">Aucun médecin : créez les fiches dans l'onglet « Médecins ».</p>;
   return (
     <Table classNameConteneur="rounded-xl" hauteurMax="70vh">
@@ -232,11 +252,11 @@ function TableauSaisie({ lignes, periode, cloture, entiteId, onCoupon, totaux }:
           <TableHead numerique>Imposable</TableHead>
           <TableHead numerique>Impôt</TableHead>
           <TableHead numerique>Net</TableHead>
-          <TableHead aria-label="Coupon" />
+          <TableHead>Coupon</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {lignes.map((l) => <LigneSaisie key={String(l.medecinId)} l={l} periode={periode} cloture={cloture} entiteId={entiteId} onCoupon={onCoupon} />)}
+        {lignes.map((l) => <LigneSaisie key={String(l.medecinId)} l={l} periode={periode} cloture={cloture} entiteId={entiteId} {...actions} />)}
       </TableBody>
       <TableFooter>
         <TableRow>
@@ -251,7 +271,7 @@ function TableauSaisie({ lignes, periode, cloture, entiteId, onCoupon, totaux }:
   );
 }
 
-function LigneSaisie({ l, periode, cloture, entiteId, onCoupon }: { l: any; periode: string; cloture: boolean; entiteId?: Id<"entites">; onCoupon: (id: string) => void }) {
+function LigneSaisie({ l, periode, cloture, entiteId, onTelecharger, onEnvoyer, enCours }: { l: any; periode: string; cloture: boolean; entiteId?: Id<"entites"> } & ActionsCoupon) {
   const saisir = useMutation(api.honorairesMedecins.saisir);
   const [v, setV] = React.useState<Record<Champ, string>>(() => Object.fromEntries(CHAMPS.map(([k]) => [k, l.saisie[k] ? String(l.saisie[k]) : ""])) as Record<Champ, string>);
   // Les valeurs serveur reprennent la main quand elles changent ailleurs (autre poste, période).
@@ -277,6 +297,7 @@ function LigneSaisie({ l, periode, cloture, entiteId, onCoupon }: { l: any; peri
         <span className="text-2xs font-normal text-encre-pale">
           {l.fiche.reglement === "momo" ? "OM/MoMo" : `${l.fiche.payeur ?? "?"}${l.fiche.chequeCcei ? " + CCEI" : ""}`}
         </span>
+        {l.dernierEnvoi ? <EtatEnvoi e={l.dernierEnvoi} /> : null}
       </TableCell>
       <TableCell numerique className="font-mono text-xs" title={l.fiche.motifTaux}>{l.fiche.tauxBase ? tauxLisible(l.fiche.tauxBase) : <Flag variant="renseigne" size="xs">exonéré</Flag>}</TableCell>
       {CHAMPS.map(([k]) => (
@@ -298,8 +319,14 @@ function LigneSaisie({ l, periode, cloture, entiteId, onCoupon }: { l: any; peri
       <TableCell numerique className="font-mono text-xs">{num(calcul.impot)}</TableCell>
       <TableCell numerique className={cn("font-mono text-xs font-semibold", calcul.net < 0 && "text-carmin")}>{num(calcul.net)}</TableCell>
       <TableCell>
-        <Button variant="ghost" size="icon-sm" disabled={!calcul.revenuTotal || modifie} onClick={() => onCoupon(String(l.medecinId))}
-          aria-label={`Coupon — ${l.fiche.nom}`} title={modifie ? "Enregistrez d'abord (quittez la case)" : "Imprimer le coupon"}><PrinterIcon /></Button>
+        <div className="flex items-center">
+          <Button variant="ghost" size="icon-sm" disabled={!calcul.revenuTotal || modifie || !!enCours} onClick={() => onTelecharger(String(l.medecinId))}
+            aria-label={`Télécharger le coupon — ${l.fiche.nom}`} title={modifie ? "Enregistrez d'abord (quittez la case)" : "Télécharger le coupon (PDF)"}>
+            {enCours === String(l.medecinId) ? <Loader2Icon className="animate-spin" /> : <FileDownIcon />}
+          </Button>
+          <Button variant="ghost" size="icon-sm" disabled={!calcul.revenuTotal || modifie} onClick={() => onEnvoyer(String(l.medecinId))}
+            aria-label={`Envoyer le coupon — ${l.fiche.nom}`} title="Envoyer le coupon (WhatsApp, e-mail)"><SendIcon /></Button>
+        </div>
       </TableCell>
     </TableRow>
   );
@@ -372,9 +399,9 @@ function TableauAttestation({ lignes, onImprimer }: { lignes: any[]; onImprimer:
 type FicheEdition = {
   medecinId?: string; nom: string; niu: string; tauxBase: number; motifTaux: string;
   reglement: "societe" | "momo"; payeur: "" | "SESAME" | "SOFINA"; chequeCcei: boolean;
-  cleFacture: string; categorie: string; actif: boolean;
+  cleFacture: string; categorie: string; actif: boolean; telephone: string; email: string;
 };
-const FICHE_VIDE: FicheEdition = { nom: "", niu: "", tauxBase: 5, motifTaux: "", reglement: "societe", payeur: "", chequeCcei: true, cleFacture: "", categorie: "", actif: true };
+const FICHE_VIDE: FicheEdition = { nom: "", niu: "", tauxBase: 5, motifTaux: "", reglement: "societe", payeur: "", chequeCcei: true, cleFacture: "", categorie: "", actif: true, telephone: "", email: "" };
 
 function Referentiel({ fiches, entiteId }: { fiches: any[]; entiteId?: Id<"entites"> }) {
   const enregistrer = useMutation(api.honorairesMedecins.enregistrerFiche);
@@ -382,6 +409,7 @@ function Referentiel({ fiches, entiteId }: { fiches: any[]; entiteId?: Id<"entit
   const ouvrir = (f: any) => setEd({
     medecinId: String(f._id), nom: f.nom, niu: f.niu ?? "", tauxBase: f.tauxBase, motifTaux: f.motifTaux ?? "",
     reglement: f.reglement, payeur: f.payeur ?? "", chequeCcei: f.chequeCcei, cleFacture: f.cleFacture ?? "", categorie: f.categorie ?? "", actif: f.actif,
+    telephone: f.telephone ?? "", email: f.email ?? "",
   });
   return (
     <div className="space-y-2">
@@ -418,6 +446,7 @@ function Referentiel({ fiches, entiteId }: { fiches: any[]; entiteId?: Id<"entit
                   tauxBase: ed.tauxBase, motifTaux: ed.motifTaux || undefined, reglement: ed.reglement,
                   payeur: ed.payeur || undefined, chequeCcei: ed.chequeCcei, cleFacture: ed.cleFacture || undefined,
                   categorie: ed.categorie || undefined, actif: ed.actif,
+                  telephone: ed.telephone || undefined, email: ed.email || undefined,
                 });
                 toast.success("Fiche enregistrée"); setEd(null);
               } catch (err) { toast.error("Fiche refusée", { description: messageErreur(err) }); }
@@ -463,6 +492,8 @@ function Referentiel({ fiches, entiteId }: { fiches: any[]; entiteId?: Id<"entit
                     Une part est réglée par chèque CCEI (part imposable nette d'impôt)
                   </label>
                 ) : null}
+                <Champ libelle="WhatsApp" aide="Avec l'indicatif : 2376…">{(a) => <Input {...a} inputMode="tel" value={ed.telephone} onChange={(e) => setEd({ ...ed, telephone: e.target.value })} placeholder="237…" />}</Champ>
+                <Champ libelle="E-mail">{(a) => <Input {...a} type="email" value={ed.email} onChange={(e) => setEd({ ...ed, email: e.target.value })} />}</Champ>
                 <Champ libelle="Catégorie">{(a) => <Input {...a} value={ed.categorie} onChange={(e) => setEd({ ...ed, categorie: e.target.value })} placeholder="médecin, commission, externe…" />}</Champ>
                 <label className="flex items-center gap-2 self-end text-sm">
                   <input type="checkbox" checked={ed.actif} onChange={(e) => setEd({ ...ed, actif: e.target.checked })} /> Actif
@@ -484,41 +515,6 @@ function Referentiel({ fiches, entiteId }: { fiches: any[]; entiteId?: Id<"entit
 
 type Societe = { nom: string; adresse: string; niu: string; cnps: string; telephone: string } | null;
 const coordonnees = (s: Societe) => s ? <>{s.adresse}{s.adresse ? <br /> : null}NIU {s.niu || "—"}{s.cnps ? ` · ${s.cnps}` : ""}</> : null;
-
-function Coupon({ l, periode, societe, valide }: { l: any; periode: string; societe: Societe; valide: boolean }) {
-  const c = l.calcul, r = l.repartition;
-  return (
-    <Feuille className="break-after-page">
-      <EnTeteDocument raisonSociale={societe?.nom ?? ""} coordonnees={coordonnees(societe)} nature="COUPON HONORAIRES — DÉTAIL RÈGLEMENT" periode={libellePeriode(periode)} />
-      <p className="my-3 text-sm"><strong>{l.fiche.nom}</strong>{l.fiche.niu ? ` · NIU ${l.fiche.niu}` : ""} · taux {l.fiche.tauxBase ? `${l.fiche.tauxBase} % + CAC` : "exonéré"}</p>
-      <TableauDocument>
-        <thead><tr><th>Libellé</th><th className="r">Montant</th><th className="r">Part imposable</th><th className="r">Impôt principal</th><th className="r">CAC</th></tr></thead>
-        <tbody>
-          {c.lignes.map((x: any) => <tr key={x.libelle}><td>{x.libelle}</td><td className="r">{num(x.montant)}</td><td className="r">{num(x.imposable)}</td><td className="r">{num(x.impotPrincipal)}</td><td className="r">{num(x.cac)}</td></tr>)}
-          <tr className="appuyee"><td>TOTAL</td><td className="r">{num(c.revenuTotal)}</td><td className="r">{num(c.imposable)}</td><td className="r">{num(c.impotPrincipal)}</td><td className="r">{num(c.cac)}</td></tr>
-        </tbody>
-      </TableauDocument>
-      <TableauDocument className="mt-3">
-        <tbody>
-          <tr><td>Revenu du mois</td><td className="r">{num(c.revenuTotal)}</td></tr>
-          <tr><td>Impôt à retenir</td><td className="r">− {num(c.impot)}</td></tr>
-          <tr><td>Dette / acompte</td><td className="r">− {num(c.dette)}</td></tr>
-          <tr className="appuyee"><td>RESTE À PAYER (revenu − impôt − dette)</td><td className="r">{num(c.net)}</td></tr>
-        </tbody>
-      </TableauDocument>
-      <TableauDocument className="mt-3">
-        <thead><tr><th>Règlement</th><th className="r">Montant</th></tr></thead>
-        <tbody>
-          {r.ccei ? <tr><td>Chèque CCEI (part imposable nette d'impôt)</td><td className="r">{num(r.ccei)}</td></tr> : null}
-          {r.sesame ? <tr><td>SESAME</td><td className="r">{num(r.sesame)}</td></tr> : null}
-          {r.sofina ? <tr><td>SOFINA</td><td className="r">{num(r.sofina)}</td></tr> : null}
-          {r.momo ? <tr><td>OM / MoMo</td><td className="r">{num(r.momo)}</td></tr> : null}
-        </tbody>
-      </TableauDocument>
-      <MentionDocument valide={valide} />
-    </Feuille>
-  );
-}
 
 function DocRepartition({ lignes, totaux, periode, societe, valide }: { lignes: any[]; totaux: any; periode: string; societe: Societe; valide: boolean }) {
   const K = ["momo", "sesame", "sofina", "ccei", "total"] as const;
@@ -557,5 +553,64 @@ function DocAttestation({ lignes, periode, societe, valide }: { lignes: any[]; p
       </TableauDocument>
       <MentionDocument valide={valide} />
     </Feuille>
+  );
+}
+
+// --- Envoi des coupons ----------------------------------------------------------
+
+const LIBELLE_STATUT: Record<string, string> = { envoye: "envoyé", simule: "simulé", echec: "échec" };
+
+function EtatEnvoi({ e }: { e: { canal: string; statut: string; le: number; erreur?: string } }) {
+  return (
+    <span className={cn("block text-2xs font-normal", e.statut === "echec" ? "text-carmin" : "text-encre-pale")} title={e.erreur}>
+      {e.canal === "whatsapp" ? "WhatsApp" : "E-mail"} {LIBELLE_STATUT[e.statut]} le {new Date(e.le).toLocaleDateString("fr-FR")}
+    </span>
+  );
+}
+
+function DialogueEnvoi({ lignes, periode, entiteId, valide, onFermer }: {
+  lignes: any[]; periode: string; entiteId?: Id<"entites">; valide: boolean; onFermer: () => void;
+}) {
+  const envoyer = useAction(api.honorairesPdf.envoyerCoupons);
+  const [wa, setWa] = React.useState(true);
+  const [mail, setMail] = React.useState(false);
+  const [enCours, setEnCours] = React.useState(false);
+  const sansWa = lignes.filter((l) => !l.contact?.telephone).length;
+  const sansMail = lignes.filter((l) => !l.contact?.email).length;
+  const lancer = async () => {
+    setEnCours(true);
+    try {
+      const r = await envoyer({ entiteId, periode, medecinIds: lignes.map((l) => l.medecinId), canaux: [...(wa ? ["whatsapp" as const] : []), ...(mail ? ["email" as const] : [])] });
+      const resume = `${r.envoyes} envoyé(s) · ${r.simules} simulé(s) · ${r.echecs} échec(s)`;
+      if (r.echecs) toast.warning("Envoi terminé avec des échecs", { description: `${resume}. Le détail est sur chaque ligne.` });
+      else toast.success("Coupons envoyés", { description: r.simules && !r.envoyes ? `${resume} — l'envoi réel est fermé dans Paramètres.` : resume });
+      onFermer();
+    } catch (e) { toast.error("Envoi refusé", { description: messageErreur(e) }); }
+    finally { setEnCours(false); }
+  };
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onFermer(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{lignes.length === 1 ? `Envoyer le coupon de ${lignes[0].fiche.nom}` : `Envoyer ${lignes.length} coupons`}</DialogTitle>
+          <DialogDescription>
+            {libellePeriode(periode)} · le PDF du coupon part en pièce jointe{valide ? "" : " (mois ouvert : coupon PROVISOIRE)"}.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 text-sm">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={wa} onChange={(e) => setWa(e.target.checked)} /> WhatsApp
+            {lignes.length === 1 ? <span className="text-xs text-encre-pale">{lignes[0].contact?.telephone ?? "numéro manquant sur la fiche"}</span>
+              : sansWa ? <span className="text-xs text-carmin">{sansWa} sans numéro</span> : null}</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={mail} onChange={(e) => setMail(e.target.checked)} /> E-mail
+            {lignes.length === 1 ? <span className="text-xs text-encre-pale">{lignes[0].contact?.email ?? "adresse manquante sur la fiche"}</span>
+              : sansMail ? <span className="text-xs text-carmin">{sansMail} sans adresse</span> : null}</label>
+          <p className="text-xs text-encre-pale">Un coupon sans coordonnée est noté en échec sur sa ligne ; les autres partent. Pour un envoi manuel, téléchargez le coupon et partagez-le vous-même.</p>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onFermer}>Annuler</Button>
+          <Button disabled={enCours || (!wa && !mail)} onClick={() => void lancer()}>{enCours ? <Loader2Icon className="animate-spin" /> : <SendIcon />} Envoyer</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

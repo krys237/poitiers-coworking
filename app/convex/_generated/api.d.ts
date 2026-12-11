@@ -32,6 +32,7 @@ import type * as financier from "../financier.js";
 import type * as fonctions from "../fonctions.js";
 import type * as fournisseurs from "../fournisseurs.js";
 import type * as honorairesMedecins from "../honorairesMedecins.js";
+import type * as honorairesPdf from "../honorairesPdf.js";
 import type * as http from "../http.js";
 import type * as interventions from "../interventions.js";
 import type * as journal from "../journal.js";
@@ -137,6 +138,7 @@ declare const fullApi: ApiFromModules<{
   fonctions: typeof fonctions;
   fournisseurs: typeof fournisseurs;
   honorairesMedecins: typeof honorairesMedecins;
+  honorairesPdf: typeof honorairesPdf;
   http: typeof http;
   interventions: typeof interventions;
   journal: typeof journal;

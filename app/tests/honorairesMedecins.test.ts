@@ -2,7 +2,7 @@
 // Vérifie le calcul contre les formules du classeur de la RH « TABLEAUX MEDECINS » et les
 // arbitrages du 11/12/2026 (30 % d'espèces pour tous, labo non imposable, CCEI calculé).
 import {
-  calculerHonoraires, cleFactureParDefaut, figureALAttestation, controlerHonoraires, finDeMois, ligneAttestation,
+  calculerHonoraires, cleFactureParDefaut, compartimentsCoupon, figureALAttestation, messageCoupon, nomFichierCoupon, controlerHonoraires, finDeMois, ligneAttestation,
   numeroFacture, repartition, tauxEffectifHonoraires, totaliser, type FicheHonoraires,
 } from "../convex/lib/honorairesMedecins.ts";
 
@@ -15,6 +15,7 @@ const fiche = (p: Partial<FicheHonoraires> = {}): FicheHonoraires => ({
   nom: "DR AMBANI MBOUDOU ROSE", niu: "P038913439937K", tauxBase: 5,
   reglement: "societe", payeur: "SOFINA", chequeCcei: true, ...p,
 });
+const SAISIE0 = { assurance: 0, especes: 0, scanner: 0, labo: 0, commission: 0, dette: 0 };
 const saisie = { assurance: 1_000_000, especes: 500_000, scanner: 200_000, labo: 100_000, commission: 0, dette: 50_000 };
 
 console.log("Calcul (tableau de calcul et coupon)");
@@ -85,6 +86,27 @@ console.log("Contrôles et totaux");
   const f = fiche(); const c = calculerHonoraires(f, saisie);
   const t = totaliser([{ calcul: c, repartition: repartition(f, c) }, { calcul: c, repartition: repartition(f, c) }]);
   verifie("totaux cumulés", t.impot === 148_500 && t.ccei === 2_551_500 && t.medecins === 2, t);
+}
+
+console.log("Coupon en compartiments (modèle de la RH)");
+{
+  const f = fiche();
+  const c = calculerHonoraires(f, saisie);
+  const k = compartimentsCoupon(c, repartition(f, c), f);
+  verifie("revenu mensuel : État · Scanner · Labo assurance, chacun à part",
+    k.revenuMensuel.map((x) => x.libelle).join("|") === "État|Scanner|Labo assurance"
+    && k.revenuMensuel[0].montant === 1_500_000 && k.revenuMensuel[1].montant === 200_000 && k.revenuMensuel[2].montant === 100_000, k.revenuMensuel);
+  verifie("total du revenu = somme des compartiments", k.totalRevenu === 1_800_000);
+  verifie("détail : toujours les 4 lignes de base", k.detail.length === 4 && k.totalDetail.imposable === 1_350_000);
+  verifie("reste à payer et règlement (CCEI puis SOFINA)",
+    k.resteAPayer === 1_675_750 && k.reglement.map((r) => r.libelle).join("|") === "Chèque CCEI|SOFINA");
+  const sansScanner = compartimentsCoupon(calculerHonoraires(f, { ...saisie, scanner: 0 }), repartition(f, calculerHonoraires(f, { ...saisie, scanner: 0 })), f);
+  verifie("scanner à zéro : la case reste (même grille chaque mois)", sansScanner.revenuMensuel.length === 3 && sansScanner.detail.length === 4);
+  const comm = calculerHonoraires(f, { ...SAISIE0, commission: 250_000 });
+  verifie("commission : compartiment et ligne de détail ajoutés",
+    compartimentsCoupon(comm, repartition(f, comm), f).revenuMensuel.some((x) => x.libelle === "Commission"));
+  verifie("nom du fichier", nomFichierCoupon("2026-11", f) === "Coupon-honoraires_AMBANI_2026-11.pdf");
+  verifie("message d'envoi : mois et reste à payer", /novembre 2026/.test(messageCoupon("2026-11", f.nom, c.net, "POLYCLINIQUE")) && /1 675 750 FCFA/.test(messageCoupon("2026-11", f.nom, c.net, "X")));
 }
 
 if (echecs) { console.error(`\n${echecs} test(s) en échec`); process.exit(1); }

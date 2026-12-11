@@ -952,6 +952,8 @@ export default defineSchema({
     payeur: v.optional(v.union(v.literal("SESAME"), v.literal("SOFINA"))),
     chequeCcei: v.boolean(),
     cleFacture: v.optional(v.string()),       // « AMBANI » dans « 11/AMBANI/2026 »
+    telephone: v.optional(v.string()),        // WhatsApp, pour l'envoi du coupon
+    email: v.optional(v.string()),
     categorie: v.optional(v.string()),        // médecin, commission, externe… (libellé libre)
     actif: v.boolean(),
     ordre: v.optional(v.number()),
@@ -971,6 +973,15 @@ export default defineSchema({
     dette: v.number(),
     notes: v.optional(v.string()),
     fige: v.optional(v.any()),
+    // Envois du coupon (WhatsApp, e-mail), le plus récent en dernier.
+    envois: v.optional(v.array(v.object({
+      canal: v.union(v.literal("whatsapp"), v.literal("email")),
+      statut: v.union(v.literal("envoye"), v.literal("simule"), v.literal("echec")),
+      mode: v.union(v.literal("reel"), v.literal("simulation")),
+      le: v.number(),
+      destinataire: v.optional(v.string()),
+      erreur: v.optional(v.string()),
+    }))),
   })
     .index("by_entite_periode", ["entiteId", "periode"])
     .index("by_medecin_periode", ["medecinId", "periode"]),

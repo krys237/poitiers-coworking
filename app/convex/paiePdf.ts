@@ -248,7 +248,7 @@ type ResultatEnvoi = { mode: "reel" | "simulation"; total: number; envoyes: numb
 
 // Envoi par WhatsApp via UltraMsg : le PDF (lettre + bulletin) en document, la lettre en légende.
 // Corps url-encodé, PDF en base64 brut (documentation UltraMsg, « messages/document »).
-async function envoyerWhatsapp(numero: string, pdf: Uint8Array, nomDuFichier: string, legende: string): Promise<string | undefined> {
+export async function envoyerWhatsapp(numero: string, pdf: Uint8Array, nomDuFichier: string, legende: string): Promise<string | undefined> {
   const instance = process.env.ULTRAMSG_INSTANCE_ID!, token = process.env.ULTRAMSG_TOKEN!;
   const corps = new URLSearchParams({ token, to: numero, filename: nomDuFichier, document: Buffer.from(pdf).toString("base64"), caption: legende.slice(0, 1024) });
   const res = await fetch(`https://api.ultramsg.com/${encodeURIComponent(instance)}/messages/document`, {
