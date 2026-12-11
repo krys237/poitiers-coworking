@@ -395,7 +395,7 @@ function Referentiel({ fiches, entiteId }: { fiches: any[]; entiteId?: Id<"entit
           {fiches.map((f) => (
             <TableRow key={String(f._id)} className={cn("cursor-pointer", !f.actif && "opacity-50")} onClick={() => ouvrir(f)}>
               <TableCell className="text-[13px] font-semibold">{f.nom}{!f.actif ? " (inactif)" : ""}</TableCell>
-              <TableCell className="font-mono text-2xs">{f.niu || <span className="text-encre-pale">—</span>}</TableCell>
+              <TableCell className="font-mono text-2xs">{f.niu || (figureALAttestation(f) ? <Flag variant="a-renseigner" size="xs">à renseigner</Flag> : <span className="text-encre-pale">—</span>)}</TableCell>
               <TableCell numerique className="font-mono text-xs" title={f.motifTaux}>{f.tauxBase ? `${f.tauxBase} % (${tauxLisible(f.tauxBase)})` : "exonéré"}</TableCell>
               <TableCell className="text-xs">{f.reglement === "momo" ? "OM/MoMo" : `${f.payeur ?? "?"}${f.chequeCcei ? " + chèque CCEI" : ""}`}</TableCell>
               <TableCell className="font-mono text-2xs">{f.cleFactureCalculee}</TableCell>
